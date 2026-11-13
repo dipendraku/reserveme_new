@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
-import { GoogleSignInButton } from '@/components/auth/google-signin-button';
 import { BrandLogo } from '@/components/brand-logo';
 
 export default function SignupPage() {
@@ -80,14 +79,6 @@ export default function SignupPage() {
             {error}
           </div>
         )}
-
-        <GoogleSignInButton mode="signup" onError={setError} />
-
-        <div className="relative flex items-center py-0.5">
-          <div className="flex-1 border-t border-slate-200" />
-          <span className="px-3 text-xs font-medium text-slate-400">or register with email</span>
-          <div className="flex-1 border-t border-slate-200" />
-        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

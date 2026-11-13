@@ -14,7 +14,6 @@ import {
   Search,
   Star,
 } from 'lucide-react';
-import { useAppSession } from '@/components/app-providers';
 import { FindProMap } from '@/components/find-pro-map';
 import { fastFetch } from '@/lib/api-client';
 import { formatMoney } from '@/lib/format';
@@ -22,8 +21,6 @@ import type { LocalAddressEntry, ProfessionalProfile } from '@/lib/types';
 
 function FindProContent() {
   const searchParams = useSearchParams();
-  const { mapsApiKey } = useAppSession();
-
   const initialQ = searchParams.get('q') ?? '';
   const initialCategory = searchParams.get('category') ?? 'all';
   const initialFocus = searchParams.get('focus') ?? null;
@@ -518,11 +515,10 @@ function FindProContent() {
             )}
           </div>
 
-          {/* Right Google Map Viewport */}
+          {/* OpenStreetMap viewport */}
           {viewMode === 'split' && (
             <div className="relative h-[540px] lg:h-[620px]">
               <FindProMap
-                apiKey={mapsApiKey}
                 providers={professionals}
                 selectedProviderId={selectedId}
                 hoveredProviderId={hoveredId}

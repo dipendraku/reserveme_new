@@ -233,7 +233,7 @@ export default function ProfessionalDashboardPage() {
         const lng = Number(pos.coords.longitude.toFixed(6));
         setBizLat(String(lat));
         setBizLng(String(lng));
-        setGpsStatus(`Locked GPS pin: ${lat}, ${lng}. Click Save Profile to update Google Map.`);
+        setGpsStatus(`Locked GPS pin: ${lat}, ${lng}. Click Save Profile to update your map location.`);
       },
       (err) => {
         setGpsStatus(`Location access unavailable (${err.message}). You can enter coordinates manually.`);
@@ -1450,7 +1450,7 @@ export default function ProfessionalDashboardPage() {
                       Studio Profile, Local Address &amp; Live GPS Map Pin
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Your portrait appears on the Google Map with a{' '}
+                      Your portrait appears on the map with a{' '}
                       <span className="font-semibold text-emerald-700">Green dot</span> when accepting reservations or{' '}
                       <span className="font-semibold text-red-700">Red dot</span> when paused.
                     </p>
@@ -1597,7 +1597,7 @@ export default function ProfessionalDashboardPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-semibold text-[#0A1628]">
-                        Google Map Coordinates
+                        Map Coordinates
                       </p>
                       <p className="text-[11px] text-slate-500">
                         Use device GPS to lock your exact storefront coordinates on the live map.

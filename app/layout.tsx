@@ -1,30 +1,8 @@
 import type { Metadata } from 'next';
-import { JetBrains_Mono, Outfit, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import { AppProviders } from '@/components/app-providers';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
-
-const outfit = Outfit({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-outfit',
-  display: 'swap',
-});
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-plus-jakarta',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-jetbrains-mono',
-  display: 'swap',
-});
 
 const SITE_URL = 'https://reserveme.org';
 
@@ -35,7 +13,7 @@ export const metadata: Metadata = {
     template: '%s | ReserveMe',
   },
   description:
-    'Discover verified local professionals on an interactive Google Map, check live wait times and service pricing, and reserve appointments instantly on ReserveMe.',
+    'Discover verified local professionals on an interactive map, check live wait times and service pricing, and reserve appointments instantly on ReserveMe.',
   keywords: [
     'ReserveMe',
     'local service booking',
@@ -66,7 +44,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'ReserveMe — Local Services & Verified Professional Booking Platform',
     description:
-      'Discover verified local professionals on an interactive Google Map, inspect live wait times and transparent service charges, and book appointments in seconds.',
+      'Discover verified local professionals on an interactive map, inspect live wait times and transparent service charges, and book appointments in seconds.',
     url: SITE_URL,
     siteName: 'ReserveMe',
     type: 'website',
@@ -84,17 +62,12 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'ReserveMe — Local Services & Verified Professional Booking Platform',
     description:
-      'Discover verified local professionals on an interactive Google Map, check real-time queue wait times, and book appointments instantly.',
+      'Discover verified local professionals on an interactive map, check real-time queue wait times, and book appointments instantly.',
     images: ['/assets/aistudio/logo_f7b24cd0.png'],
   },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const mapsApiKey =
-    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ||
-    process.env.GOOGLE_MAPS_API_KEY ||
-    '';
-
   const jsonLdGraph = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -137,14 +110,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${outfit.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      className="font-sans"
     >
       <body suppressHydrationWarning className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0A1628]">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph) }}
         />
-        <AppProviders mapsApiKey={mapsApiKey}>
+        <AppProviders>
           <SiteHeader />
           <main className="flex-1">{children}</main>
           <SiteFooter />

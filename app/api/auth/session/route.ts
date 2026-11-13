@@ -1,6 +1,6 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { generateTemporaryPassword } from '@/lib/auth-crypto.server';
+import { randomInt } from 'node:crypto';
 import { sendTransactionalEmail } from '@/lib/email.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus, getSupabaseServerAnon } from '@/lib/supabase.server';
 import {
@@ -11,6 +11,8 @@ import {
   verifyUserPassword,
 } from '@/lib/store.server';
 import type { UserAccount, UserRole } from '@/lib/types';
+
+const passwordResetCodes = new Map<string, { userId: string; code: string; expiresAt: number }>();
 
 function setSessionCookies(res: NextResponse, user: UserAccount) {
   res.cookies.set('reserveme_uid', user.id, {
@@ -88,7 +90,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
-    action?: 'login' | 'signup' | 'google_oauth';
+    action?: 'login' | 'signup' | 'forgot_password' | 'reset_password';
     role?: UserRole;
     email?: string;
     password?: string;
@@ -97,9 +99,74 @@ export async function POST(request: Request) {
     city?: string;
     address?: string;
     avatarUrl?: string;
+    code?: string;
+    newPassword?: string;
   };
 
   const store = getStore();
+
+  if (body.action === 'forgot_password') {
+    const email = (body.email ?? '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return NextResponse.json({ error: 'Enter a valid account email.' }, { status: 400 });
+    }
+
+    const user = store.users.find((account) => account.email.toLowerCase() === email);
+    if (user && !user.suspended) {
+      const code = randomInt(100000, 1000000).toString();
+      passwordResetCodes.set(email, {
+        userId: user.id,
+        code,
+        expiresAt: Date.now() + 15 * 60 * 1000,
+      });
+      await sendTransactionalEmail({
+        to: user.email,
+        recipientName: user.name,
+        subject: 'Your ReserveMe password reset code',
+        template: 'password_reset',
+        text: `Your ReserveMe password reset code is ${code}. It expires in 15 minutes. If you did not request this, you can ignore this email.`,
+      });
+    }
+
+    return NextResponse.json({ message: 'If that account exists, a reset code has been sent.' });
+  }
+
+  if (body.action === 'reset_password') {
+    const email = (body.email ?? '').trim().toLowerCase();
+    const code = (body.code ?? '').trim();
+    const newPassword = body.newPassword ?? '';
+    const reset = passwordResetCodes.get(email);
+    if (!reset || reset.expiresAt < Date.now() || reset.code !== code) {
+      passwordResetCodes.delete(email);
+      return NextResponse.json({ error: 'Reset code is invalid or expired. Request a new code.' }, { status: 400 });
+    }
+    if (newPassword.length < 6) {
+      return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
+    }
+
+    const user = store.users.find((account) => account.id === reset.userId);
+    if (!user || user.suspended) {
+      passwordResetCodes.delete(email);
+      return NextResponse.json({ error: 'This account cannot reset its password.' }, { status: 400 });
+    }
+
+    setUserPassword(user.id, newPassword);
+    passwordResetCodes.delete(email);
+    const supabaseAdmin = getSupabaseAdmin();
+    if (supabaseAdmin) {
+      try {
+        const { data } = await supabaseAdmin.auth.admin.listUsers();
+        const match = data.users.find((account) => account.email?.toLowerCase() === email);
+        if (match) {
+          await supabaseAdmin.auth.admin.updateUserById(match.id, { password: newPassword });
+        }
+      } catch {
+        // Local password reset still succeeds if Supabase Auth is temporarily unavailable.
+      }
+    }
+    void syncUserToSupabase(user);
+    return NextResponse.json({ message: 'Password updated. You can now sign in.' });
+  }
 
   if (body.action === 'login') {
     const email = (body.email ?? '').trim().toLowerCase();
@@ -270,68 +337,6 @@ export async function POST(request: Request) {
 
     const res = NextResponse.json({ user: newUser, emailSent: emailLog }, { status: 201 });
     setSessionCookies(res, newUser);
-    return res;
-  }
-
-  if (body.action === 'google_oauth') {
-    const email = (body.email ?? '').trim().toLowerCase();
-    const name = (body.name ?? '').trim();
-    if (!email || !email.includes('@')) {
-      return NextResponse.json({ error: 'Valid Google email is required.' }, { status: 400 });
-    }
-
-    let user = store.users.find((u) => u.email.toLowerCase() === email);
-    let isNew = false;
-
-    if (!user) {
-      isNew = true;
-      const userId = `user-google-${Date.now().toString(36)}`;
-      user = {
-        id: userId,
-        name: name || email.split('@')[0],
-        email,
-        phone: '+1 (415) 555-0180',
-        role: 'customer',
-        authProvider: 'google',
-        avatarUrl: body.avatarUrl || '/images/pro_avatar_sophia.jpg',
-        address: 'San Francisco, CA',
-        city: 'San Francisco, CA',
-        suspended: false,
-        walletBalanceCents: 0,
-        savedPaymentMethods: [],
-        walletTransactions: [],
-        createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
-      };
-      store.users.push(user);
-      setUserPassword(userId, generateTemporaryPassword(16));
-      void syncUserToSupabase(user);
-    } else {
-      if (user.suspended) {
-        return NextResponse.json(
-          { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
-          { status: 403 }
-        );
-      }
-      user.lastActiveAt = new Date().toISOString();
-      if (!user.authProvider) user.authProvider = 'google';
-      bumpStoreVersion();
-      void syncUserToSupabase(user);
-    }
-
-    let emailLog = null;
-    if (isNew) {
-      emailLog = await sendTransactionalEmail({
-        to: user.email,
-        recipientName: user.name,
-        subject: 'Welcome to ReserveMe (Google Sign-In)',
-        template: 'welcome',
-        text: `Hi ${user.name},\n\nYou signed in with Google as a ReserveMe Customer (${user.email}). Discover local specialists and manage reservations with ease.`,
-      });
-    }
-
-    const res = NextResponse.json({ user, isNew, emailSent: emailLog });
-    setSessionCookies(res, user);
     return res;
   }
 

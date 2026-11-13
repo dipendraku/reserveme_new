@@ -8,7 +8,7 @@ const PLANS = [
     cadence: 'Always free',
     desc: 'Discover specialists on the map, reserve time slots, and manage every booking.',
     items: [
-      'Interactive Google Map discovery',
+      'Interactive map discovery',
       'Instant rescheduling & cancellation',
       'Saved specialists shortlist',
       'Verified post-visit reviews',
@@ -23,7 +23,7 @@ const PLANS = [
     cadence: 'per month',
     desc: 'Full studio cockpit with portrait map pin, Deliver Service checkout, and CRM.',
     items: [
-      'Verified portrait icon on Google Map',
+      'Verified portrait icon on the map',
       'Unlimited services & weekly hours',
       'Deliver Service payment settlement',
       'Client CRM & review responses',

@@ -1196,7 +1196,7 @@ function createSeedStore(): ReserveStore {
       title: 'Why Map Discovery and Verified Badges Matter for Local Specialists',
       slug: 'why-map-discovery-verified-badges-matter',
       category: 'Growth',
-      summary: 'Discover how portrait image markers on interactive Google Maps help customers instantly spot available neighborhood professionals.',
+      summary: 'Discover how portrait image markers on an interactive map help customers instantly spot available neighborhood professionals.',
       content: 'When customers open ReserveMe, they see verified local specialists pinned on a live map with green and red availability indicators. This real-time visibility bridges the gap between digital discovery and immediate local service bookings.',
       imageFileName: 'bento_workspace_cockpit.jpg',
       authorName: 'Dipendra Kumar',

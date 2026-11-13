@@ -187,6 +187,7 @@ export interface EmailLogRecord {
     | 'booking_cancelled'
     | 'professional_credentials'
     | 'role_upgraded'
+    | 'password_reset'
     | 'queue_alert'
     | 'system_test';
   bodyPreview: string;

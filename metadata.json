@@ -2,5 +2,5 @@
   "name": "ReserveMe — Local Services & Professional Booking Platform",
   "description": "Discover verified local professionals on an interactive map, book appointments instantly, and manage schedules across dedicated Customer, Professional, and Admin dashboards.",
   "requestFramePermissions": ["geolocation"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

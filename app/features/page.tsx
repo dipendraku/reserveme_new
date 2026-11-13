@@ -4,7 +4,7 @@ import { ArrowRight } from 'lucide-react';
 const CAPABILITIES = [
   {
     num: '01',
-    title: 'Portrait Image Pins on Google Maps',
+    title: 'Portrait Image Pins on the Map',
     desc: 'Specialists appear on the neighborhood map with their studio portrait icon, live rating, and anchored booking card.',
     href: '/find-pro',
     cta: 'Explore Map',

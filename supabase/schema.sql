@@ -1,5 +1,5 @@
 -- ReserveMe Supabase PostgreSQL Schema & Row-Level Security
--- Supports Customer, Professional, and Admin roles, Google OAuth, Booking Workflows,
+-- Supports Customer, Professional, and Admin roles, Booking Workflows,
 -- ReserveMe Wallet, Local Addresses, Multi-Currency & Flat Platform Fees, and Email/WhatsApp Logs
 
 create extension if not exists pgcrypto;

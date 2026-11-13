@@ -2,23 +2,20 @@
 
 import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { Lock } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
-import { GoogleSignInButton } from '@/components/auth/google-signin-button';
 import { BrandLogo } from '@/components/brand-logo';
 import type { UserRole } from '@/lib/types';
 
 function LoginContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { refreshSession } = useAppSession();
-  const oauthError = searchParams.get('error');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(oauthError);
+  const [error, setError] = useState<string | null>(null);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,14 +59,6 @@ function LoginContent() {
             {error}
           </div>
         )}
-
-        <GoogleSignInButton mode="login" onError={setError} />
-
-        <div className="relative flex items-center py-0.5">
-          <div className="flex-1 border-t border-slate-200" />
-          <span className="px-3 text-xs font-medium text-slate-400">or sign in with email</span>
-          <div className="flex-1 border-t border-slate-200" />
-        </div>
 
         <form onSubmit={handleLogin} className="space-y-4">
           <div>

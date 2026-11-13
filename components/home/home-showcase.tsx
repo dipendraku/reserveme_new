@@ -127,6 +127,11 @@ export function HomeShowcase({
     router.push(q ? `/find-pro?q=${encodeURIComponent(q)}` : '/find-pro');
   };
 
+  const handleEnterWorkspace = (role: UserRole, href: string) => {
+    setActiveWorkspace(role);
+    router.push(href);
+  };
+
   const currentTab =
     WORKSPACE_TABS.find((t) => t.role === activeWorkspace) ?? WORKSPACE_TABS[1];
 
@@ -296,7 +301,7 @@ export function HomeShowcase({
               onMouseEnter={() => prefetchUrl('/api/professionals')}
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0E63B0] hover:text-[#0A4A8A]"
             >
-              <span>View all on Google Map</span>
+              <span>View all on the map</span>
               <ArrowRight className="size-4" />
             </Link>
           </div>
@@ -398,7 +403,7 @@ export function HomeShowcase({
                     Find specialists visually by neighborhood portrait pin
                   </h3>
                   <p className="mt-3 text-sm leading-6 text-slate-600">
-                    Every verified professional appears directly on an interactive Google Map with their studio portrait icon, starting service rate, and anchored service preview — eliminating guesswork before booking.
+                    Every verified professional appears on the map with a studio portrait, starting service rate, and service preview to make comparing options easier.
                   </p>
                 </div>
                 <div className="mt-6">

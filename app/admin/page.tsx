@@ -1736,7 +1736,7 @@ export default function AdminDashboardPage() {
                   Configure <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
                   <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>,{' '}
                   <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>, and{' '}
-                  <code className="font-mono">SUPABASE_EMAIL_FUNCTION</code> to route database writes, Google OAuth, and emails directly through Supabase.
+                  <code className="font-mono">SUPABASE_EMAIL_FUNCTION</code> to route database writes and emails directly through Supabase.
                 </p>
               </section>
             </div>
