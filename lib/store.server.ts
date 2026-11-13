@@ -1,0 +1,1021 @@
+import type {
+  BookingRecord,
+  BookingStatus,
+  ClientCrmRecord,
+  PlatformSettings,
+  ProfessionalProfile,
+  ReviewRecord,
+  ServiceItem,
+  UserAccount,
+  UserRole,
+  WeeklySlot,
+} from './types';
+
+interface ReserveStore {
+  users: UserAccount[];
+  professionals: ProfessionalProfile[];
+  bookings: BookingRecord[];
+  reviews: ReviewRecord[];
+  savedProvidersByCustomer: Record<string, string[]>;
+  settings: PlatformSettings;
+  version: number;
+}
+
+const DEFAULT_HOURS: WeeklySlot[] = [
+  { weekday: 0, label: 'Sunday', enabled: false, startTime: '10:00', endTime: '16:00' },
+  { weekday: 1, label: 'Monday', enabled: true, startTime: '09:00', endTime: '18:00' },
+  { weekday: 2, label: 'Tuesday', enabled: true, startTime: '09:00', endTime: '18:00' },
+  { weekday: 3, label: 'Wednesday', enabled: true, startTime: '09:00', endTime: '19:00' },
+  { weekday: 4, label: 'Thursday', enabled: true, startTime: '09:00', endTime: '19:00' },
+  { weekday: 5, label: 'Friday', enabled: true, startTime: '09:00', endTime: '17:30' },
+  { weekday: 6, label: 'Saturday', enabled: true, startTime: '10:00', endTime: '16:00' },
+];
+
+function createSeedStore(): ReserveStore {
+  const users: UserAccount[] = [
+    {
+      id: 'user-customer-1',
+      name: 'Maya Lin',
+      email: 'maya@example.com',
+      phone: '+1 (415) 555-0142',
+      role: 'customer',
+      avatarUrl: '/images/pro_avatar_sophia.jpg',
+      address: '742 Valencia St, Apt 4B',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-08-12T10:00:00Z',
+      lastActiveAt: '2026-11-13T07:10:00Z',
+    },
+    {
+      id: 'user-pro-elena',
+      name: 'Elena Vance',
+      email: 'elena@ateliervance.com',
+      phone: '+1 (415) 555-0191',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_elena.jpg',
+      address: '418 Jackson St, Suite 200',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-05-04T09:30:00Z',
+      lastActiveAt: '2026-11-13T07:20:00Z',
+    },
+    {
+      id: 'user-pro-marcus',
+      name: 'Marcus Reid',
+      email: 'marcus@kinetixpt.com',
+      phone: '+1 (415) 555-0218',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_marcus.jpg',
+      address: '1850 Divisadero St',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-06-11T11:15:00Z',
+      lastActiveAt: '2026-11-12T18:45:00Z',
+    },
+    {
+      id: 'user-pro-sophia',
+      name: 'Sophia Mercer',
+      email: 'sophia@mercerframe.studio',
+      phone: '+1 (415) 555-0264',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_sophia.jpg',
+      address: '550 18th St, Loft 3',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-06-22T14:00:00Z',
+      lastActiveAt: '2026-11-12T16:10:00Z',
+    },
+    {
+      id: 'user-pro-david',
+      name: 'David Morales',
+      email: 'david@formmovement.co',
+      phone: '+1 (415) 555-0309',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_david.jpg',
+      address: '2140 Chestnut St',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-07-02T08:45:00Z',
+      lastActiveAt: '2026-11-13T06:50:00Z',
+    },
+    {
+      id: 'user-pro-priya',
+      name: 'Priya Kapoor',
+      email: 'priya@solacelab.skin',
+      phone: '+1 (415) 555-0375',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_priya.jpg',
+      address: '324 Hayes St, Floor 2',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-07-19T12:00:00Z',
+      lastActiveAt: '2026-11-12T20:05:00Z',
+    },
+    {
+      id: 'user-pro-lucas',
+      name: 'Lucas Bennett',
+      email: 'lucas@cedarsound.org',
+      phone: '+1 (415) 555-0412',
+      role: 'professional',
+      avatarUrl: '/images/pro_avatar_lucas.jpg',
+      address: '912 Irving St',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-08-03T15:20:00Z',
+      lastActiveAt: '2026-11-11T19:40:00Z',
+    },
+    {
+      id: 'user-admin-1',
+      name: 'Dipendra Kumar',
+      email: 'admin@reserveme.org',
+      phone: '+1 (415) 555-0100',
+      role: 'admin',
+      avatarUrl: '/images/pro_avatar_marcus.jpg',
+      address: '101 Howard St, Suite 400',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-01-15T08:00:00Z',
+      lastActiveAt: '2026-11-13T07:25:00Z',
+    },
+    {
+      id: 'user-customer-2',
+      name: 'Jordan Patel',
+      email: 'jordan.patel@example.com',
+      phone: '+1 (415) 555-0488',
+      role: 'customer',
+      avatarUrl: '/images/pro_avatar_david.jpg',
+      address: '410 Folsom St',
+      city: 'San Francisco, CA',
+      suspended: false,
+      createdAt: '2026-09-09T10:30:00Z',
+      lastActiveAt: '2026-11-12T13:15:00Z',
+    },
+  ];
+
+  const professionals: ProfessionalProfile[] = [
+    {
+      id: 'pro-elena',
+      userId: 'user-pro-elena',
+      name: 'Elena Vance',
+      businessName: 'Atelier Vance Hair & Color',
+      tagline: 'Precision architectural cutting & botanical color studio',
+      category: 'Beauty & Grooming',
+      description:
+        'A quiet, daylight-filled salon in Jackson Square specializing in tailored dry cuts, dimensional balayage, and scalp restoration treatments.',
+      avatarUrl: '/images/pro_avatar_elena.jpg',
+      coverUrl: '/images/hero_reserve_studio.jpg',
+      phone: '+1 (415) 555-0191',
+      email: 'elena@ateliervance.com',
+      website: 'https://ateliervance.example.com',
+      address: '418 Jackson St, Suite 200, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Jackson Square',
+      latitude: 37.7964,
+      longitude: -122.4024,
+      verified: true,
+      bookingEnabled: true,
+      establishedYear: 2019,
+      staffCount: 4,
+      averageRating: 4.9,
+      reviewCount: 3,
+      startingPriceCents: 9500,
+      nextAvailableLabel: 'Today, 2:30 PM',
+      paymentMethods: ['card', 'cash', 'apple_pay'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-elena-1',
+          providerId: 'pro-elena',
+          name: 'Signature Architectural Cut & Finish',
+          description: 'Tailored consultation, precision dry cut, botanical wash, and blowout.',
+          category: 'Beauty & Grooming',
+          durationMin: 60,
+          priceCents: 13500,
+          active: true,
+        },
+        {
+          id: 'srv-elena-2',
+          providerId: 'pro-elena',
+          name: 'Lived-In Dimensional Balayage',
+          description: 'Custom hand-painted gloss and bond-building treatment.',
+          category: 'Beauty & Grooming',
+          durationMin: 150,
+          priceCents: 28000,
+          active: true,
+        },
+        {
+          id: 'srv-elena-3',
+          providerId: 'pro-elena',
+          name: 'Restorative Scalp Ritual',
+          description: 'Micro-mist hydration, lymphatic massage, and smoothing mask.',
+          category: 'Beauty & Grooming',
+          durationMin: 45,
+          priceCents: 9500,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'pro-marcus',
+      userId: 'user-pro-marcus',
+      name: 'Marcus Reid',
+      businessName: 'Kinetix Sports Rehab & PT',
+      tagline: 'One-on-one orthopedic therapy & mobility diagnostics',
+      category: 'Health & Wellness',
+      description:
+        'Evidence-driven physical therapy clinic helping runners, cyclists, and desk professionals resolve chronic pain and build resilient movement.',
+      avatarUrl: '/images/pro_avatar_marcus.jpg',
+      coverUrl: '/images/hero_reserve_studio.jpg',
+      phone: '+1 (415) 555-0218',
+      email: 'marcus@kinetixpt.com',
+      website: 'https://kinetixpt.example.com',
+      address: '1850 Divisadero St, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Pacific Heights',
+      latitude: 37.7867,
+      longitude: -122.4398,
+      verified: true,
+      bookingEnabled: true,
+      establishedYear: 2020,
+      staffCount: 3,
+      averageRating: 5.0,
+      reviewCount: 2,
+      startingPriceCents: 11000,
+      nextAvailableLabel: 'Today, 4:00 PM',
+      paymentMethods: ['card', 'hsa', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-marcus-1',
+          providerId: 'pro-marcus',
+          name: 'Initial Biomechanical Assessment',
+          description: '60-minute full-body movement screen, manual therapy, and recovery roadmap.',
+          category: 'Health & Wellness',
+          durationMin: 60,
+          priceCents: 17500,
+          active: true,
+        },
+        {
+          id: 'srv-marcus-2',
+          providerId: 'pro-marcus',
+          name: 'Targeted Manual Therapy Session',
+          description: 'Focused joint mobilization, dry needling, and tissue release.',
+          category: 'Health & Wellness',
+          durationMin: 45,
+          priceCents: 13000,
+          active: true,
+        },
+        {
+          id: 'srv-marcus-3',
+          providerId: 'pro-marcus',
+          name: 'Runner Gait & Cadence Tune-Up',
+          description: 'Video stride analysis and corrective strength programming.',
+          category: 'Health & Wellness',
+          durationMin: 45,
+          priceCents: 11000,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'pro-sophia',
+      userId: 'user-pro-sophia',
+      name: 'Sophia Mercer',
+      businessName: 'Mercer Frame Creative Studio',
+      tagline: 'Editorial portraits, brand photography & studio direction',
+      category: 'Creative & Photo',
+      description:
+        'Natural-light loft studio in Dogpatch offering executive headshots, founder brand storytelling, and architectural product campaigns.',
+      avatarUrl: '/images/pro_avatar_sophia.jpg',
+      coverUrl: '/images/bento_workspace_cockpit.jpg',
+      phone: '+1 (415) 555-0264',
+      email: 'sophia@mercerframe.studio',
+      website: 'https://mercerframe.example.com',
+      address: '550 18th St, Loft 3, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Dogpatch',
+      latitude: 37.7629,
+      longitude: -122.3885,
+      verified: true,
+      bookingEnabled: true,
+      establishedYear: 2021,
+      staffCount: 2,
+      averageRating: 4.8,
+      reviewCount: 2,
+      startingPriceCents: 22000,
+      nextAvailableLabel: 'Tomorrow, 10:00 AM',
+      paymentMethods: ['card', 'invoice'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-sophia-1',
+          providerId: 'pro-sophia',
+          name: 'Executive Editorial Portrait Session',
+          description: '90-minute studio portrait session with 8 retouched high-res selects.',
+          category: 'Creative & Photo',
+          durationMin: 90,
+          priceCents: 34000,
+          active: true,
+        },
+        {
+          id: 'srv-sophia-2',
+          providerId: 'pro-sophia',
+          name: 'Founder Brand Story Half-Day',
+          description: 'On-location or loft shoot for website, press, and social assets.',
+          category: 'Creative & Photo',
+          durationMin: 180,
+          priceCents: 68000,
+          active: true,
+        },
+        {
+          id: 'srv-sophia-3',
+          providerId: 'pro-sophia',
+          name: 'Express Studio Headshot',
+          description: 'Focused 30-minute portrait shoot with 3 color-graded deliverables.',
+          category: 'Creative & Photo',
+          durationMin: 30,
+          priceCents: 22000,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'pro-david',
+      userId: 'user-pro-david',
+      name: 'David Morales',
+      businessName: 'Form & Tempo Movement Lab',
+      tagline: 'Private reformer Pilates & athletic conditioning',
+      category: 'Fitness & Movement',
+      description:
+        'Boutique Marina training studio combining precision reformer Pilates with functional kettlebell strength in private and semi-private sessions.',
+      avatarUrl: '/images/pro_avatar_david.jpg',
+      coverUrl: '/images/hero_reserve_studio.jpg',
+      phone: '+1 (415) 555-0309',
+      email: 'david@formmovement.co',
+      website: 'https://formmovement.example.com',
+      address: '2140 Chestnut St, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Marina District',
+      latitude: 37.8004,
+      longitude: -122.4388,
+      verified: true,
+      bookingEnabled: true,
+      establishedYear: 2022,
+      staffCount: 5,
+      averageRating: 4.9,
+      reviewCount: 2,
+      startingPriceCents: 8500,
+      nextAvailableLabel: 'Today, 5:15 PM',
+      paymentMethods: ['card', 'apple_pay', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-david-1',
+          providerId: 'pro-david',
+          name: 'Private Reformer Pilates (1:1)',
+          description: 'Customized 55-minute spinal alignment and core conditioning session.',
+          category: 'Fitness & Movement',
+          durationMin: 55,
+          priceCents: 12000,
+          active: true,
+        },
+        {
+          id: 'srv-david-2',
+          providerId: 'pro-david',
+          name: 'Strength & Mobility Hybrid Coaching',
+          description: 'Progressive strength blocks paired with thoracic and hip mobility.',
+          category: 'Fitness & Movement',
+          durationMin: 60,
+          priceCents: 11500,
+          active: true,
+        },
+        {
+          id: 'srv-david-3',
+          providerId: 'pro-david',
+          name: 'Posture Reset Intro Session',
+          description: 'Diagnostic assessment and guided intro reformer sequence.',
+          category: 'Fitness & Movement',
+          durationMin: 45,
+          priceCents: 8500,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'pro-priya',
+      userId: 'user-pro-priya',
+      name: 'Priya Kapoor',
+      businessName: 'Solace Skin & Dermal Lab',
+      tagline: 'Clinical barrier facials & LED phototherapy in Hayes Valley',
+      category: 'Beauty & Grooming',
+      description:
+        'Calm, clinical skincare practice focused on barrier repair, lymphatic sculpting, and non-invasive dermal resurfacing.',
+      avatarUrl: '/images/pro_avatar_priya.jpg',
+      coverUrl: '/images/hero_reserve_studio.jpg',
+      phone: '+1 (415) 555-0375',
+      email: 'priya@solacelab.skin',
+      website: 'https://solacelab.example.com',
+      address: '324 Hayes St, Floor 2, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Hayes Valley',
+      latitude: 37.7769,
+      longitude: -122.4219,
+      verified: true,
+      bookingEnabled: true,
+      establishedYear: 2020,
+      staffCount: 3,
+      averageRating: 4.9,
+      reviewCount: 2,
+      startingPriceCents: 14000,
+      nextAvailableLabel: 'Tomorrow, 11:30 AM',
+      paymentMethods: ['card', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-priya-1',
+          providerId: 'pro-priya',
+          name: 'Bespoke Clinical Barrier Facial',
+          description: 'Gentle enzymatic exfoliation, ultrasonic extraction, and LED therapy.',
+          category: 'Beauty & Grooming',
+          durationMin: 75,
+          priceCents: 18500,
+          active: true,
+        },
+        {
+          id: 'srv-priya-2',
+          providerId: 'pro-priya',
+          name: 'Sculptural Buccal & Lymphatic Lift',
+          description: 'Deep facial fascia release to depuff and restore contour.',
+          category: 'Beauty & Grooming',
+          durationMin: 60,
+          priceCents: 16500,
+          active: true,
+        },
+        {
+          id: 'srv-priya-3',
+          providerId: 'pro-priya',
+          name: 'Express Hydration & LED Glow',
+          description: 'Targeted hyaluronic infusion and medical-grade red light session.',
+          category: 'Beauty & Grooming',
+          durationMin: 40,
+          priceCents: 14000,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'pro-lucas',
+      userId: 'user-pro-lucas',
+      name: 'Lucas Bennett',
+      businessName: 'Cedar Sound Studio & Lessons',
+      tagline: 'Acoustic guitar, songwriting & studio production coaching',
+      category: 'Education & Music',
+      description:
+        'Warm, cedar-lined Inner Sunset teaching studio offering 1-on-1 guitar mastery, ear training, and Ableton production mentorship.',
+      avatarUrl: '/images/pro_avatar_lucas.jpg',
+      coverUrl: '/images/bento_workspace_cockpit.jpg',
+      phone: '+1 (415) 555-0412',
+      email: 'lucas@cedarsound.org',
+      website: 'https://cedarsound.example.com',
+      address: '912 Irving St, San Francisco, CA',
+      city: 'San Francisco',
+      neighborhood: 'Inner Sunset',
+      latitude: 37.7638,
+      longitude: -122.4677,
+      verified: false,
+      bookingEnabled: true,
+      establishedYear: 2023,
+      staffCount: 1,
+      averageRating: 4.8,
+      reviewCount: 1,
+      startingPriceCents: 7500,
+      nextAvailableLabel: 'Today, 3:00 PM',
+      paymentMethods: ['card', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      services: [
+        {
+          id: 'srv-lucas-1',
+          providerId: 'pro-lucas',
+          name: 'Private Acoustic Guitar Coaching',
+          description: 'Fingerstyle technique, chord voicing, and repertoire tailored to your level.',
+          category: 'Education & Music',
+          durationMin: 60,
+          priceCents: 8500,
+          active: true,
+        },
+        {
+          id: 'srv-lucas-2',
+          providerId: 'pro-lucas',
+          name: 'Songwriting & Arrangement Workshop',
+          description: 'Structure, vocal phrasing, and demo recording in our studio.',
+          category: 'Education & Music',
+          durationMin: 90,
+          priceCents: 12500,
+          active: true,
+        },
+        {
+          id: 'srv-lucas-3',
+          providerId: 'pro-lucas',
+          name: 'Intro Studio Trial Lesson',
+          description: '45-minute goal diagnostic and hands-on playing session.',
+          category: 'Education & Music',
+          durationMin: 45,
+          priceCents: 7500,
+          active: true,
+        },
+      ],
+    },
+  ];
+
+  const today = new Date();
+  const fmtDate = (offsetDays: number) => {
+    const d = new Date(today);
+    d.setDate(d.getDate() + offsetDays);
+    return d.toISOString().slice(0, 10);
+  };
+
+  const bookings: BookingRecord[] = [
+    {
+      id: 'bk-101',
+      providerId: 'pro-elena',
+      providerName: 'Elena Vance',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      providerAvatarUrl: '/images/pro_avatar_elena.jpg',
+      providerAddress: '418 Jackson St, Suite 200, San Francisco, CA',
+      serviceId: 'srv-elena-1',
+      serviceName: 'Signature Architectural Cut & Finish',
+      serviceCategory: 'Beauty & Grooming',
+      durationMin: 60,
+      customerId: 'user-customer-1',
+      customerName: 'Maya Lin',
+      customerEmail: 'maya@example.com',
+      customerPhone: '+1 (415) 555-0142',
+      date: fmtDate(1),
+      time: '14:30',
+      status: 'confirmed',
+      paymentStatus: 'unpaid',
+      paymentMethod: 'card',
+      priceCents: 13500,
+      queueMinutes: 0,
+      notes: 'Prefer dry layering around collarbone.',
+      createdAt: '2026-11-11T16:12:00Z',
+    },
+    {
+      id: 'bk-102',
+      providerId: 'pro-priya',
+      providerName: 'Priya Kapoor',
+      providerBusinessName: 'Solace Skin & Dermal Lab',
+      providerAvatarUrl: '/images/pro_avatar_priya.jpg',
+      providerAddress: '324 Hayes St, Floor 2, San Francisco, CA',
+      serviceId: 'srv-priya-1',
+      serviceName: 'Bespoke Clinical Barrier Facial',
+      serviceCategory: 'Beauty & Grooming',
+      durationMin: 75,
+      customerId: 'user-customer-1',
+      customerName: 'Maya Lin',
+      customerEmail: 'maya@example.com',
+      customerPhone: '+1 (415) 555-0142',
+      date: fmtDate(3),
+      time: '11:00',
+      status: 'pending',
+      paymentStatus: 'unpaid',
+      paymentMethod: 'card',
+      priceCents: 18500,
+      queueMinutes: 5,
+      notes: 'Sensitive skin around cheeks.',
+      createdAt: '2026-11-12T09:40:00Z',
+    },
+    {
+      id: 'bk-103',
+      providerId: 'pro-marcus',
+      providerName: 'Marcus Reid',
+      providerBusinessName: 'Kinetix Sports Rehab & PT',
+      providerAvatarUrl: '/images/pro_avatar_marcus.jpg',
+      providerAddress: '1850 Divisadero St, San Francisco, CA',
+      serviceId: 'srv-marcus-1',
+      serviceName: 'Initial Biomechanical Assessment',
+      serviceCategory: 'Health & Wellness',
+      durationMin: 60,
+      customerId: 'user-customer-1',
+      customerName: 'Maya Lin',
+      customerEmail: 'maya@example.com',
+      customerPhone: '+1 (415) 555-0142',
+      date: fmtDate(-4),
+      time: '10:00',
+      status: 'completed',
+      paymentStatus: 'paid',
+      paymentMethod: 'card',
+      priceCents: 17500,
+      queueMinutes: 0,
+      notes: 'Right shoulder mobility check.',
+      createdAt: '2026-11-04T13:00:00Z',
+    },
+    {
+      id: 'bk-104',
+      providerId: 'pro-elena',
+      providerName: 'Elena Vance',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      providerAvatarUrl: '/images/pro_avatar_elena.jpg',
+      providerAddress: '418 Jackson St, Suite 200, San Francisco, CA',
+      serviceId: 'srv-elena-2',
+      serviceName: 'Lived-In Dimensional Balayage',
+      serviceCategory: 'Beauty & Grooming',
+      durationMin: 150,
+      customerId: 'user-customer-2',
+      customerName: 'Jordan Patel',
+      customerEmail: 'jordan.patel@example.com',
+      customerPhone: '+1 (415) 555-0488',
+      date: fmtDate(0),
+      time: '13:00',
+      status: 'checked_in',
+      paymentStatus: 'unpaid',
+      paymentMethod: 'apple_pay',
+      priceCents: 28000,
+      queueMinutes: 10,
+      notes: 'Warm honey tone.',
+      createdAt: '2026-11-10T11:20:00Z',
+    },
+    {
+      id: 'bk-105',
+      providerId: 'pro-elena',
+      providerName: 'Elena Vance',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      providerAvatarUrl: '/images/pro_avatar_elena.jpg',
+      providerAddress: '418 Jackson St, Suite 200, San Francisco, CA',
+      serviceId: 'srv-elena-3',
+      serviceName: 'Restorative Scalp Ritual',
+      serviceCategory: 'Beauty & Grooming',
+      durationMin: 45,
+      customerId: 'user-customer-1',
+      customerName: 'Maya Lin',
+      customerEmail: 'maya@example.com',
+      customerPhone: '+1 (415) 555-0142',
+      date: fmtDate(-9),
+      time: '15:30',
+      status: 'completed',
+      paymentStatus: 'paid',
+      paymentMethod: 'card',
+      priceCents: 9500,
+      queueMinutes: 0,
+      notes: '',
+      createdAt: '2026-11-01T14:00:00Z',
+    },
+    {
+      id: 'bk-106',
+      providerId: 'pro-elena',
+      providerName: 'Elena Vance',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      providerAvatarUrl: '/images/pro_avatar_elena.jpg',
+      providerAddress: '418 Jackson St, Suite 200, San Francisco, CA',
+      serviceId: 'srv-elena-1',
+      serviceName: 'Signature Architectural Cut & Finish',
+      serviceCategory: 'Beauty & Grooming',
+      durationMin: 60,
+      customerId: 'user-customer-ext-1',
+      customerName: 'Claire Donovan',
+      customerEmail: 'claire.d@example.com',
+      customerPhone: '+1 (415) 555-0921',
+      date: fmtDate(0),
+      time: '16:00',
+      status: 'confirmed',
+      paymentStatus: 'unpaid',
+      paymentMethod: 'cash',
+      priceCents: 13500,
+      queueMinutes: 0,
+      notes: 'First visit.',
+      createdAt: '2026-11-12T18:00:00Z',
+    },
+    {
+      id: 'bk-107',
+      providerId: 'pro-david',
+      providerName: 'David Morales',
+      providerBusinessName: 'Form & Tempo Movement Lab',
+      providerAvatarUrl: '/images/pro_avatar_david.jpg',
+      providerAddress: '2140 Chestnut St, San Francisco, CA',
+      serviceId: 'srv-david-1',
+      serviceName: 'Private Reformer Pilates (1:1)',
+      serviceCategory: 'Fitness & Movement',
+      durationMin: 55,
+      customerId: 'user-customer-2',
+      customerName: 'Jordan Patel',
+      customerEmail: 'jordan.patel@example.com',
+      customerPhone: '+1 (415) 555-0488',
+      date: fmtDate(2),
+      time: '09:30',
+      status: 'confirmed',
+      paymentStatus: 'paid',
+      paymentMethod: 'card',
+      priceCents: 12000,
+      queueMinutes: 0,
+      notes: '',
+      createdAt: '2026-11-11T10:00:00Z',
+    },
+    {
+      id: 'bk-108',
+      providerId: 'pro-sophia',
+      providerName: 'Sophia Mercer',
+      providerBusinessName: 'Mercer Frame Creative Studio',
+      providerAvatarUrl: '/images/pro_avatar_sophia.jpg',
+      providerAddress: '550 18th St, Loft 3, San Francisco, CA',
+      serviceId: 'srv-sophia-1',
+      serviceName: 'Executive Editorial Portrait Session',
+      serviceCategory: 'Creative & Photo',
+      durationMin: 90,
+      customerId: 'user-customer-ext-2',
+      customerName: 'Hannah Park',
+      customerEmail: 'hannah.park@example.com',
+      customerPhone: '+1 (415) 555-0744',
+      date: fmtDate(-2),
+      time: '11:30',
+      status: 'completed',
+      paymentStatus: 'paid',
+      paymentMethod: 'card',
+      priceCents: 34000,
+      queueMinutes: 0,
+      notes: 'Press kit portraits.',
+      createdAt: '2026-11-07T09:15:00Z',
+    },
+  ];
+
+  const reviews: ReviewRecord[] = [
+    {
+      id: 'rev-1',
+      providerId: 'pro-elena',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      bookingId: 'bk-105',
+      serviceName: 'Restorative Scalp Ritual',
+      customerId: 'user-customer-1',
+      customerName: 'Maya Lin',
+      rating: 5,
+      comment: 'Quiet, unhurried studio and the scalp ritual made an immediate difference. Booking and check-in took under a minute.',
+      reply: 'Thank you so much, Maya! Looking forward to seeing you for your architectural cut tomorrow.',
+      status: 'published',
+      createdAt: '2026-11-02T17:30:00Z',
+    },
+    {
+      id: 'rev-2',
+      providerId: 'pro-elena',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      serviceName: 'Signature Architectural Cut & Finish',
+      customerId: 'user-customer-2',
+      customerName: 'Jordan Patel',
+      rating: 5,
+      comment: 'Best dry cut in San Francisco. Grows out cleanly even two months later.',
+      reply: '',
+      status: 'published',
+      createdAt: '2026-10-28T12:15:00Z',
+    },
+    {
+      id: 'rev-3',
+      providerId: 'pro-marcus',
+      providerBusinessName: 'Kinetix Sports Rehab & PT',
+      serviceName: 'Initial Biomechanical Assessment',
+      customerId: 'user-customer-2',
+      customerName: 'Jordan Patel',
+      rating: 5,
+      comment: 'Marcus pinpointed my ankle mobility bottleneck within 15 minutes and gave a clear 3-week plan.',
+      reply: 'Great working with you, Jordan — keep up the calf eccentric progressions!',
+      status: 'published',
+      createdAt: '2026-11-05T19:00:00Z',
+    },
+    {
+      id: 'rev-4',
+      providerId: 'pro-sophia',
+      providerBusinessName: 'Mercer Frame Creative Studio',
+      serviceName: 'Executive Editorial Portrait Session',
+      customerId: 'user-customer-ext-2',
+      customerName: 'Hannah Park',
+      rating: 5,
+      comment: 'Sophia made the entire shoot feel effortless and delivered crisp natural-light portraits within 48 hours.',
+      reply: '',
+      status: 'published',
+      createdAt: '2026-11-11T16:40:00Z',
+    },
+    {
+      id: 'rev-5',
+      providerId: 'pro-priya',
+      providerBusinessName: 'Solace Skin & Dermal Lab',
+      serviceName: 'Sculptural Buccal & Lymphatic Lift',
+      customerId: 'user-customer-ext-1',
+      customerName: 'Claire Donovan',
+      rating: 5,
+      comment: 'Thoughtful clinical approach without pushy upsells. Skin felt calm and hydrated all week.',
+      reply: 'So glad your skin loved the barrier protocol, Claire!',
+      status: 'published',
+      createdAt: '2026-11-08T14:20:00Z',
+    },
+  ];
+
+  const settings: PlatformSettings = {
+    categories: [
+      'Beauty & Grooming',
+      'Health & Wellness',
+      'Fitness & Movement',
+      'Creative & Photo',
+      'Education & Music',
+      'Home & Consulting',
+    ],
+    taxPercent: 8.5,
+    bookingLeadHours: 2,
+    emailRemindersEnabled: true,
+    smsRemindersEnabled: true,
+    whatsappEnabled: true,
+    autoApproveProviders: false,
+    defaultCity: 'San Francisco, CA',
+  };
+
+  return {
+    users,
+    professionals,
+    bookings,
+    reviews,
+    savedProvidersByCustomer: {
+      'user-customer-1': ['pro-elena', 'pro-priya'],
+      'user-customer-2': ['pro-david'],
+    },
+    settings,
+    version: 1,
+  };
+}
+
+const globalForStore = globalThis as typeof globalThis & {
+  __reserveStore?: ReserveStore;
+};
+
+export function getStore(): ReserveStore {
+  if (!globalForStore.__reserveStore) {
+    globalForStore.__reserveStore = createSeedStore();
+  }
+  return globalForStore.__reserveStore;
+}
+
+export function bumpStoreVersion(): number {
+  const store = getStore();
+  store.version += 1;
+  return store.version;
+}
+
+export function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 3959;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round((R * c + Number.EPSILON) * 10) / 10;
+}
+
+export function recomputeProviderRatings(providerId: string): void {
+  const store = getStore();
+  const pro = store.professionals.find((p) => p.id === providerId);
+  if (!pro) return;
+  const published = store.reviews.filter(
+    (r) => r.providerId === providerId && r.status === 'published'
+  );
+  pro.reviewCount = published.length;
+  pro.averageRating = published.length
+    ? Math.round((published.reduce((sum, r) => sum + r.rating, 0) / published.length) * 10) / 10
+    : 5.0;
+  const activePrices = pro.services.filter((s) => s.active).map((s) => s.priceCents);
+  pro.startingPriceCents = activePrices.length ? Math.min(...activePrices) : 0;
+}
+
+export function getDefaultUserForRole(role: UserRole): UserAccount {
+  const store = getStore();
+  const found = store.users.find((u) => u.role === role);
+  return found ?? store.users[0];
+}
+
+export function resolveSessionUser(userId?: string | null, role?: UserRole | null): UserAccount {
+  const store = getStore();
+  if (userId) {
+    const byId = store.users.find((u) => u.id === userId);
+    if (byId) return byId;
+  }
+  if (role) {
+    return getDefaultUserForRole(role);
+  }
+  return store.users[0];
+}
+
+export function computeAvailableSlots(provider: ProfessionalProfile, date: string, durationMin: number): string[] {
+  const store = getStore();
+  const day = new Date(`${date}T12:00:00`);
+  const weekday = Number.isNaN(day.getTime()) ? 1 : day.getDay();
+  const schedule = provider.weeklyHours.find((w) => w.weekday === weekday);
+  if (!schedule || !schedule.enabled) return [];
+
+  const [startH, startM] = schedule.startTime.split(':').map(Number);
+  const [endH, endM] = schedule.endTime.split(':').map(Number);
+  const startTotal = startH * 60 + startM;
+  const endTotal = endH * 60 + endM;
+
+  const taken = new Set(
+    store.bookings
+      .filter((b) => b.providerId === provider.id && b.date === date && b.status !== 'cancelled')
+      .map((b) => b.time)
+  );
+
+  const slots: string[] = [];
+  for (let mins = startTotal; mins + durationMin <= endTotal; mins += 30) {
+    const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+    const mm = String(mins % 60).padStart(2, '0');
+    const label = `${hh}:${mm}`;
+    if (!taken.has(label)) {
+      slots.push(label);
+    }
+  }
+  return slots;
+}
+
+export function getProviderCrmClients(providerId: string): ClientCrmRecord[] {
+  const store = getStore();
+  const byEmail = new Map<string, ClientCrmRecord>();
+  for (const b of store.bookings) {
+    if (b.providerId !== providerId) continue;
+    const key = b.customerEmail.toLowerCase();
+    const existing = byEmail.get(key);
+    if (!existing) {
+      byEmail.set(key, {
+        id: `crm-${key}`,
+        providerId,
+        name: b.customerName,
+        email: b.customerEmail,
+        phone: b.customerPhone,
+        totalVisits: b.status === 'cancelled' ? 0 : 1,
+        totalSpentCents: b.paymentStatus === 'paid' ? b.priceCents : 0,
+        lastVisitDate: b.date,
+        notes: b.notes || '',
+      });
+    } else {
+      if (b.status !== 'cancelled') existing.totalVisits += 1;
+      if (b.paymentStatus === 'paid') existing.totalSpentCents += b.priceCents;
+      if (b.date > existing.lastVisitDate) existing.lastVisitDate = b.date;
+      if (b.notes && !existing.notes) existing.notes = b.notes;
+    }
+  }
+  return Array.from(byEmail.values()).sort((a, b) => b.lastVisitDate.localeCompare(a.lastVisitDate));
+}
+
+export function buildSevenDaySeries(bookings: BookingRecord[]) {
+  const today = new Date();
+  const series: { day: string; bookings: number; revenueDollars: number }[] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString('en-US', { weekday: 'short' });
+    const dayBookings = bookings.filter((b) => b.date === key && b.status !== 'cancelled');
+    const revenueDollars = Math.round(
+      dayBookings.reduce((sum, b) => sum + b.priceCents, 0) / 100
+    );
+    series.push({
+      day: label,
+      bookings: dayBookings.length,
+      revenueDollars,
+    });
+  }
+  return series;
+}
+
+export function findProfessionalByUserId(userId: string): ProfessionalProfile | undefined {
+  return getStore().professionals.find((p) => p.userId === userId);
+}
+
+export function addServiceToProvider(
+  providerId: string,
+  payload: Omit<ServiceItem, 'id' | 'providerId'>
+): ServiceItem | null {
+  const store = getStore();
+  const pro = store.professionals.find((p) => p.id === providerId);
+  if (!pro) return null;
+  const item: ServiceItem = {
+    ...payload,
+    id: `srv-${Date.now().toString(36)}`,
+    providerId,
+  };
+  pro.services.unshift(item);
+  recomputeProviderRatings(providerId);
+  bumpStoreVersion();
+  return item;
+}
+
+export function updateBookingStatus(
+  bookingId: string,
+  status: BookingStatus,
+  extras?: { paymentStatus?: 'paid' | 'unpaid'; paymentMethod?: string; date?: string; time?: string }
+): BookingRecord | null {
+  const store = getStore();
+  const booking = store.bookings.find((b) => b.id === bookingId);
+  if (!booking) return null;
+  booking.status = status;
+  if (extras?.paymentStatus) booking.paymentStatus = extras.paymentStatus;
+  if (extras?.paymentMethod) booking.paymentMethod = extras.paymentMethod;
+  if (extras?.date) booking.date = extras.date;
+  if (extras?.time) booking.time = extras.time;
+  bumpStoreVersion();
+  return booking;
+}
