@@ -11,10 +11,11 @@ const FOOTER_GROUPS = [
     ],
   },
   {
-    heading: 'Platform',
+    heading: 'Company & Support',
     links: [
-      { label: 'Features', href: '/features' },
-      { label: 'Interactive Map', href: '/find-pro' },
+      { label: 'About Us', href: '/about' },
+      { label: 'Blog & Articles', href: '/blog' },
+      { label: 'Contact Us', href: '/contact' },
       { label: 'Customer Sign Up', href: '/signup' },
       { label: 'Sign In', href: '/login' },
     ],
@@ -36,7 +37,7 @@ export function SiteFooter() {
           <p className="mt-3 max-w-xs text-sm leading-6 text-slate-600">
             Local service discovery and real-time queue booking at{' '}
             <span className="font-medium text-[#0A1628]">reserveme.org</span>. Find verified
-            specialists on the live map and reserve instantly.
+            specialists on the live map and reserve instantly to save time and unlock offers.
           </p>
         </div>
 

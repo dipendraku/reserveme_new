@@ -17,6 +17,7 @@ import type {
   WalletTransaction,
   WeeklySlot,
   WhatsappLogRecord,
+  BlogPost,
 } from './types';
 
 interface ReserveStore {
@@ -29,6 +30,7 @@ interface ReserveStore {
   whatsappLogs: WhatsappLogRecord[];
   savedProvidersByCustomer: Record<string, string[]>;
   settings: PlatformSettings;
+  blogs: BlogPost[];
   version: number;
 }
 
@@ -1175,16 +1177,30 @@ function createSeedStore(): ReserveStore {
     },
   ];
 
-  const whatsappLogs: WhatsappLogRecord[] = [
+  const whatsappLogs: WhatsappLogRecord[] = [];
+
+  const blogs: BlogPost[] = [
     {
-      id: 'wa-seed-1',
-      recipientPhone: '+1 (415) 555-0142',
-      recipientName: 'Maya Lin',
-      message:
-        'Hi Maya Lin, your appointment at Atelier Vance Hair & Color is confirmed. Average queue wait: ~10 mins.',
-      provider: 'whatsapp_outbox',
-      deliveryStatus: 'queued_preview',
-      createdAt: '2026-11-11T16:12:10Z',
+      id: 'blog-1',
+      title: 'Optimizing Salon & Studio Wait Times with ReserveMe POS',
+      slug: 'optimizing-salon-wait-times-reserveme-pos',
+      category: 'Operations',
+      summary: 'Learn how professional stylists and salon owners use ReserveMe point of sale and queue reordering to reduce customer wait times by 35%.',
+      content: 'Running a busy studio requires precise time management. With ReserveMe POS terminal, professionals can instantly add ongoing services, calculate itemized totals with flat platform fees and taxes, and automatically notify the next queued customer via Email and WhatsApp.\n\nBy ensuring transparent wait times and instant updates, studios build deep client trust and boost daily revenue.',
+      imageFileName: 'studio_detail_1.jpg',
+      authorName: 'Elena Vance',
+      publishedAt: '2026-11-10T09:00:00Z',
+    },
+    {
+      id: 'blog-2',
+      title: 'Why Map Discovery and Verified Badges Matter for Local Specialists',
+      slug: 'why-map-discovery-verified-badges-matter',
+      category: 'Growth',
+      summary: 'Discover how portrait image markers on interactive Google Maps help customers instantly spot available neighborhood professionals.',
+      content: 'When customers open ReserveMe, they see verified local specialists pinned on a live map with green and red availability indicators. This real-time visibility bridges the gap between digital discovery and immediate local service bookings.',
+      imageFileName: 'bento_workspace_cockpit.jpg',
+      authorName: 'Dipendra Kumar',
+      publishedAt: '2026-11-08T14:30:00Z',
     },
   ];
 
@@ -1196,6 +1212,7 @@ function createSeedStore(): ReserveStore {
     reviews,
     emailLogs,
     whatsappLogs,
+    blogs,
     savedProvidersByCustomer: {
       'user-customer-1': ['pro-elena', 'pro-priya'],
       'user-customer-2': ['pro-david'],

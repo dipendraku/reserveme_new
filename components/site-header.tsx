@@ -28,7 +28,7 @@ const INDUSTRY_ITEMS = [
   { name: 'Home & Consulting', desc: 'Advisory & specialist sessions', icon: Briefcase },
 ];
 
-type NavKey = 'find-pro' | 'industries';
+type NavKey = 'find-pro' | 'industries' | 'about' | 'blog' | 'contact';
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -56,12 +56,12 @@ export function SiteHeader() {
           <span>ReserveMe</span>
         </Link>
 
-        {/* Zone 2: Clean public navigation (Dashboards & Pricing hidden) */}
+        {/* Zone 2: Clean public navigation */}
         <nav
           aria-label="Primary navigation"
           className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
         >
-          {/* Item 1: Find Pros (independent hover underline + lift) */}
+          {/* Item 1: Find Pros */}
           <div
             className="relative py-2"
             onMouseEnter={() => {
@@ -94,7 +94,7 @@ export function SiteHeader() {
             />
           </div>
 
-          {/* Item 2: Industries (independent hover underline + animated popover) */}
+          {/* Item 2: Industries */}
           <div
             className="relative py-2"
             onMouseEnter={() => {
@@ -190,6 +190,93 @@ export function SiteHeader() {
               )}
             </AnimatePresence>
           </div>
+
+          {/* Item 3: About Us */}
+          <div
+            className="relative py-2"
+            onMouseEnter={() => setHoveredNav('about')}
+            onMouseLeave={() => setHoveredNav((prev) => (prev === 'about' ? null : prev))}
+          >
+            <Link
+              href="/about"
+              className={`relative inline-flex items-center whitespace-nowrap shrink-0 transition-transform duration-150 ${
+                pathname === '/about' ? 'text-[#0A1628] font-semibold' : 'hover:text-[#0A1628]'
+              }`}
+              style={{
+                transform: hoveredNav === 'about' ? 'translateY(-1px)' : 'translateY(0)',
+              }}
+            >
+              About Us
+            </Link>
+            <motion.span
+              aria-hidden="true"
+              initial={false}
+              animate={{
+                scaleX: hoveredNav === 'about' || pathname === '/about' ? 1 : 0,
+                opacity: hoveredNav === 'about' || pathname === '/about' ? 1 : 0,
+              }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="absolute inset-x-0 bottom-0.5 h-[2px] origin-left rounded-full bg-[#0E63B0]"
+            />
+          </div>
+
+          {/* Item 4: Blog */}
+          <div
+            className="relative py-2"
+            onMouseEnter={() => setHoveredNav('blog')}
+            onMouseLeave={() => setHoveredNav((prev) => (prev === 'blog' ? null : prev))}
+          >
+            <Link
+              href="/blog"
+              className={`relative inline-flex items-center whitespace-nowrap shrink-0 transition-transform duration-150 ${
+                pathname.startsWith('/blog') ? 'text-[#0A1628] font-semibold' : 'hover:text-[#0A1628]'
+              }`}
+              style={{
+                transform: hoveredNav === 'blog' ? 'translateY(-1px)' : 'translateY(0)',
+              }}
+            >
+              Blog
+            </Link>
+            <motion.span
+              aria-hidden="true"
+              initial={false}
+              animate={{
+                scaleX: hoveredNav === 'blog' || pathname.startsWith('/blog') ? 1 : 0,
+                opacity: hoveredNav === 'blog' || pathname.startsWith('/blog') ? 1 : 0,
+              }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="absolute inset-x-0 bottom-0.5 h-[2px] origin-left rounded-full bg-[#0E63B0]"
+            />
+          </div>
+
+          {/* Item 5: Contact Us */}
+          <div
+            className="relative py-2"
+            onMouseEnter={() => setHoveredNav('contact')}
+            onMouseLeave={() => setHoveredNav((prev) => (prev === 'contact' ? null : prev))}
+          >
+            <Link
+              href="/contact"
+              className={`relative inline-flex items-center whitespace-nowrap shrink-0 transition-transform duration-150 ${
+                pathname === '/contact' ? 'text-[#0A1628] font-semibold' : 'hover:text-[#0A1628]'
+              }`}
+              style={{
+                transform: hoveredNav === 'contact' ? 'translateY(-1px)' : 'translateY(0)',
+              }}
+            >
+              Contact Us
+            </Link>
+            <motion.span
+              aria-hidden="true"
+              initial={false}
+              animate={{
+                scaleX: hoveredNav === 'contact' || pathname === '/contact' ? 1 : 0,
+                opacity: hoveredNav === 'contact' || pathname === '/contact' ? 1 : 0,
+              }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="absolute inset-x-0 bottom-0.5 h-[2px] origin-left rounded-full bg-[#0E63B0]"
+            />
+          </div>
         </nav>
 
         {/* Zone 3: Single primary action CTA */}
@@ -237,6 +324,27 @@ export function SiteHeader() {
                 className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 Industries
+              </Link>
+              <Link
+                href="/about"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+              >
+                About Us
+              </Link>
+              <Link
+                href="/blog"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+              >
+                Blog
+              </Link>
+              <Link
+                href="/contact"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+              >
+                Contact Us
               </Link>
               <Link
                 href={user ? activeWorkspaceHref : '/login'}

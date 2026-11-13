@@ -224,6 +224,18 @@ export interface PlatformSettings {
   localAddresses: LocalAddressEntry[];
 }
 
+export interface BlogPost {
+  id: string;
+  title: string;
+  slug: string;
+  category: string;
+  summary: string;
+  content: string;
+  imageFileName: string; // stored in public folder, e.g. 'blog_hair.jpg'
+  authorName: string;
+  publishedAt: string;
+}
+
 export interface SessionState {
   user: UserAccount;
 }
