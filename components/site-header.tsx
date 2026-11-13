@@ -1,18 +1,24 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Briefcase,
+  CalendarCheck,
   ChevronDown,
   Dumbbell,
   HeartPulse,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Music,
   Scissors,
   Sparkles,
+  UserPlus,
+  UserRound,
   X,
 } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
@@ -31,11 +37,36 @@ const INDUSTRY_ITEMS = [
 type NavKey = 'find-pro' | 'industries' | 'about' | 'blog' | 'contact';
 
 export function SiteHeader() {
+  const router = useRouter();
   const pathname = usePathname();
-  const { user } = useAppSession();
+  const { user, logout } = useAppSession();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hoveredNav, setHoveredNav] = useState<NavKey | null>(null);
   const [openMenu, setOpenMenu] = useState<'industries' | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+
+  // Close menus on route changes
+  useEffect(() => {
+    setAccountMenuOpen(false);
+    setOpenMenu(null);
+    setMobileOpen(false);
+  }, [pathname]);
+
+  // Click outside to close account menu
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    if (accountMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [accountMenuOpen]);
 
   const activeWorkspaceHref =
     user?.role === 'admin'
@@ -43,6 +74,13 @@ export function SiteHeader() {
       : user?.role === 'professional'
         ? '/dashboard'
         : '/customer';
+
+  const handleLogout = async () => {
+    setAccountMenuOpen(false);
+    setMobileOpen(false);
+    await logout();
+    router.push('/login');
+  };
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
@@ -279,16 +317,130 @@ export function SiteHeader() {
           </div>
         </nav>
 
-        {/* Zone 3: Single primary action CTA */}
-        <div className="hidden md:flex items-center gap-3 shrink-0">
-          <Link
-            href={user ? activeWorkspaceHref : '/login'}
-            className="inline-flex h-10 items-center justify-center rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-all duration-150 hover:bg-[#0E63B0] active:scale-[0.98]"
+        {/* Zone 3: Account Icon & Menu with Login / Logout Options */}
+        <div ref={accountRef} className="hidden md:flex items-center gap-3 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen((prev) => !prev);
+              setOpenMenu(null);
+            }}
+            aria-label="Account menu"
+            aria-expanded={accountMenuOpen}
+            className={`flex items-center gap-2 rounded-full border px-3 py-1.5 transition-all duration-150 ${
+              user
+                ? 'border-slate-300 bg-white hover:border-[#0E63B0] hover:shadow-xs'
+                : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-[#0A1628]'
+            }`}
           >
-            {user ? 'My Account' : 'Sign In'}
-          </Link>
+            {user ? (
+              <>
+                <span className="flex size-7 items-center justify-center rounded-full bg-[#0A1628] text-xs font-semibold text-white">
+                  {user.name.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="max-w-[110px] truncate text-xs font-semibold text-[#0A1628]">
+                  {user.name.split(' ')[0]}
+                </span>
+                <ChevronDown className="size-3.5 text-slate-400" />
+              </>
+            ) : (
+              <>
+                <span className="flex size-7 items-center justify-center rounded-full bg-slate-200 text-slate-700">
+                  <UserRound className="size-4" />
+                </span>
+                <span className="text-xs font-semibold text-[#0A1628]">Account</span>
+                <ChevronDown className="size-3.5 text-slate-400" />
+              </>
+            )}
+          </button>
+
+          <AnimatePresence>
+            {accountMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute right-0 top-full pt-2 w-64 z-50"
+              >
+                <div className="rounded-xl border border-slate-200 bg-white p-2 shadow-[0_14px_38px_rgba(10,22,40,0.12)]">
+                  {user ? (
+                    <div>
+                      <div className="border-b border-slate-100 px-3 py-2.5">
+                        <p className="font-semibold text-sm text-[#0A1628] truncate">{user.name}</p>
+                        <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                        <span className="mt-1.5 inline-block rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#0E63B0]">
+                          {user.role === 'admin'
+                            ? 'Platform Admin'
+                            : user.role === 'professional'
+                              ? 'Professional Studio'
+                              : 'Customer'}
+                        </span>
+                      </div>
+                      <div className="py-1">
+                        <Link
+                          href={activeWorkspaceHref}
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[#0A1628] hover:bg-slate-50"
+                        >
+                          <LayoutDashboard className="size-4 text-[#0E63B0]" />
+                          <span>
+                            {user.role === 'admin'
+                              ? 'Admin Console'
+                              : user.role === 'professional'
+                                ? 'Studio Cockpit'
+                                : 'Customer Dashboard'}
+                          </span>
+                        </Link>
+                        {user.role === 'customer' && (
+                          <Link
+                            href="/customer"
+                            onClick={() => setAccountMenuOpen(false)}
+                            className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            <CalendarCheck className="size-4 text-slate-400" />
+                            <span>My Bookings &amp; Wallet</span>
+                          </Link>
+                        )}
+                      </div>
+                      <div className="border-t border-slate-100 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleLogout()}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors"
+                        >
+                          <LogOut className="size-4" />
+                          <span>Log Out</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1 p-1">
+                      <Link
+                        href="/login"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[#0A1628] hover:bg-slate-50"
+                      >
+                        <LogIn className="size-4 text-[#0E63B0]" />
+                        <span>Sign In</span>
+                      </Link>
+                      <Link
+                        href="/signup"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <UserPlus className="size-4 text-slate-500" />
+                        <span>Create Customer Account</span>
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
+        {/* Mobile Menu Trigger */}
         <button
           type="button"
           className="inline-flex size-10 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 md:hidden"
@@ -308,52 +460,93 @@ export function SiteHeader() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="border-t border-slate-200 bg-white px-4 py-4 md:hidden"
+            className="border-t border-slate-200 bg-white px-4 py-4 md:hidden space-y-4"
           >
             <nav className="flex flex-col gap-1">
               <Link
                 href="/find-pro"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 Find Pros
               </Link>
               <Link
                 href="/industries"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 Industries
               </Link>
               <Link
                 href="/about"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 About Us
               </Link>
               <Link
                 href="/blog"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 Blog
               </Link>
               <Link
                 href="/contact"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg px-3 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
               >
                 Contact Us
               </Link>
-              <Link
-                href={user ? activeWorkspaceHref : '/login'}
-                onClick={() => setMobileOpen(false)}
-                className="mt-2 inline-flex h-11 items-center justify-center rounded-lg bg-[#0A1628] px-4 text-sm font-semibold text-white"
-              >
-                {user ? 'My Account' : 'Sign In'}
-              </Link>
             </nav>
+
+            {/* Mobile Account Section */}
+            <div className="border-t border-slate-100 pt-3">
+              {user ? (
+                <div className="space-y-2">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="font-semibold text-sm text-[#0A1628]">{user.name}</p>
+                    <p className="text-xs text-slate-500">{user.email}</p>
+                    <span className="mt-1 inline-block rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-[#0E63B0] uppercase">
+                      {user.role}
+                    </span>
+                  </div>
+                  <Link
+                    href={activeWorkspaceHref}
+                    onClick={() => setMobileOpen(false)}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#0A1628] text-xs font-semibold text-white"
+                  >
+                    <LayoutDashboard className="size-4" />
+                    <span>Open Dashboard</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 text-xs font-semibold text-red-700"
+                  >
+                    <LogOut className="size-4" />
+                    <span>Log Out</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    href="/login"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex h-10 items-center justify-center rounded-lg bg-[#0A1628] text-xs font-semibold text-white"
+                  >
+                    Sign In
+                  </Link>
+                  <Link
+                    href="/signup"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex h-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#0A1628]"
+                  >
+                    Register
+                  </Link>
+                </div>
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

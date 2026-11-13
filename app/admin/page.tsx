@@ -92,7 +92,6 @@ function generateReadablePassword(length = 12): string {
 }
 
 export default function AdminDashboardPage() {
-  const { switchRole } = useAppSession();
   const [activeTab, setActiveTab] = useState('overview');
   const [payload, setPayload] = useState<AdminPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -227,12 +226,6 @@ export default function AdminDashboardPage() {
       setError(err instanceof Error ? err.message : 'Action failed.');
       return null;
     }
-  };
-
-  const handleActivateAdminSession = async () => {
-    await switchRole('admin');
-    await loadData(true);
-    showNotice('Switched to Administrator session.');
   };
 
   const openEditUser = (u: UserAccount) => {
@@ -465,25 +458,24 @@ export default function AdminDashboardPage() {
       }
     >
       {payload && !payload.isAuthorizedAdmin && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-950">
           <div className="flex items-center gap-2.5">
-            <Lock className="size-4 shrink-0 text-amber-700" />
+            <Lock className="size-4 shrink-0 text-red-700" />
             <span>
-              You are viewing this page while signed in as{' '}
+              Administrator access restricted. Currently signed in as{' '}
               <strong className="font-semibold">
                 {payload.user.name} ({payload.user.role})
               </strong>
-              . Switch to an Administrator session to edit users, fees, currencies, or settings.
+              . Only authorized administrators can configure fees, manage users, or moderate reviews.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleActivateAdminSession()}
+          <Link
+            href="/login"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
           >
             <ShieldCheck className="size-3.5" />
-            <span>Switch to Admin Session</span>
-          </button>
+            <span>Sign in as Admin</span>
+          </Link>
         </div>
       )}
 

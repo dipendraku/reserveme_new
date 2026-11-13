@@ -221,6 +221,7 @@ export interface PlatformSettings {
   defaultPlatformFeeCents: number;
   maxGalleryImagesPerPro: number;
   availablePaymentMethods: string[];
+  twoStepAuthEnabled?: boolean;
   localAddresses: LocalAddressEntry[];
 }
 

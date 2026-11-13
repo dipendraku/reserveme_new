@@ -7,16 +7,18 @@ interface AppContextValue {
   mapsApiKey: string;
   user: UserAccount | null;
   isSessionLoading: boolean;
-  switchRole: (role: UserRole) => Promise<UserAccount | null>;
   refreshSession: () => Promise<void>;
+  logout: () => Promise<void>;
+  switchRole: (role: UserRole) => Promise<UserAccount | null>;
 }
 
 const AppContext = createContext<AppContextValue>({
   mapsApiKey: '',
   user: null,
   isSessionLoading: true,
-  switchRole: async () => null,
   refreshSession: async () => undefined,
+  logout: async () => undefined,
+  switchRole: async () => null,
 });
 
 export function useAppSession() {
@@ -63,8 +65,8 @@ export function AppProviders({
     try {
       const res = await fetch('/api/auth/session', { cache: 'no-store' });
       if (!res.ok) return;
-      const data = (await res.json()) as { user?: UserAccount };
-      if (data.user) setUser(data.user);
+      const data = (await res.json()) as { user?: UserAccount | null };
+      setUser(data.user ?? null);
     } catch {
       // Ignore transient network errors
     } finally {
@@ -72,21 +74,17 @@ export function AppProviders({
     }
   }, []);
 
-  const switchRole = useCallback(async (role: UserRole): Promise<UserAccount | null> => {
+  const logout = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'switch_role', role }),
-      });
-      const data = (await res.json()) as { user?: UserAccount };
-      if (data.user) {
-        setUser(data.user);
-        return data.user;
-      }
+      await fetch('/api/auth/session', { method: 'DELETE' });
     } catch {
       // Ignore
     }
+    setUser(null);
+  }, []);
+
+  // Backward compatible stub
+  const switchRole = useCallback(async (_role: UserRole): Promise<UserAccount | null> => {
     return null;
   }, []);
 
@@ -94,8 +92,8 @@ export function AppProviders({
     let active = true;
     fetch('/api/auth/session', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { user?: UserAccount } | null) => {
-        if (active && data?.user) setUser(data.user);
+      .then((data: { user?: UserAccount | null } | null) => {
+        if (active) setUser(data?.user ?? null);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -133,10 +131,11 @@ export function AppProviders({
       mapsApiKey,
       user,
       isSessionLoading,
-      switchRole,
       refreshSession,
+      logout,
+      switchRole,
     }),
-    [mapsApiKey, user, isSessionLoading, switchRole, refreshSession]
+    [mapsApiKey, user, isSessionLoading, refreshSession, logout, switchRole]
   );
 
   return (

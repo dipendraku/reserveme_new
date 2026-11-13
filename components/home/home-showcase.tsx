@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { fastFetch, prefetchUrl } from '@/lib/api-client';
 import { formatMoney } from '@/lib/format';
-import { useAppSession } from '@/components/app-providers';
 import type { ProfessionalProfile, UserRole } from '@/lib/types';
 
 const PROOF_STRIP = [
@@ -104,7 +103,6 @@ export function HomeShowcase({
   initialProfessionals: ProfessionalProfile[];
 }) {
   const router = useRouter();
-  const { switchRole } = useAppSession();
   const [searchQuery, setSearchQuery] = useState('');
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>(initialProfessionals);
   const [activeWorkspace, setActiveWorkspace] = useState<UserRole>('professional');
@@ -131,11 +129,6 @@ export function HomeShowcase({
 
   const currentTab =
     WORKSPACE_TABS.find((t) => t.role === activeWorkspace) ?? WORKSPACE_TABS[1];
-
-  const handleEnterWorkspace = async (role: UserRole, href: string) => {
-    await switchRole(role);
-    router.push(href);
-  };
 
   return (
     <div className="bg-[#F8FAFC]">
@@ -209,32 +202,29 @@ export function HomeShowcase({
 
               {/* Clean Secondary Path */}
               <div className="mt-10 flex flex-wrap items-center gap-6 border-t border-slate-100 pt-6">
-                <button
-                  type="button"
-                  onClick={() => void handleEnterWorkspace('professional', '/dashboard')}
+                <Link
+                  href="/find-pro"
                   className="inline-flex items-center gap-2 text-sm font-semibold text-[#0A1628] transition-colors hover:text-[#0E63B0]"
                 >
-                  <LayoutDashboard className="size-4 text-[#0E63B0]" />
-                  <span>Manage as Professional</span>
-                </button>
+                  <MapPin className="size-4 text-[#0E63B0]" />
+                  <span>Locate Specialists</span>
+                </Link>
                 <span aria-hidden="true" className="text-slate-300">/</span>
-                <button
-                  type="button"
-                  onClick={() => void handleEnterWorkspace('customer', '/customer')}
+                <Link
+                  href="/about"
                   className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition-colors hover:text-[#0A1628]"
                 >
                   <UserRound className="size-4 text-slate-500" />
-                  <span>Customer Bookings</span>
-                </button>
+                  <span>How It Works</span>
+                </Link>
                 <span aria-hidden="true" className="text-slate-300">/</span>
-                <button
-                  type="button"
-                  onClick={() => void handleEnterWorkspace('admin', '/admin')}
+                <Link
+                  href="/contact"
                   className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition-colors hover:text-[#0A1628]"
                 >
                   <ShieldCheck className="size-4 text-slate-500" />
-                  <span>Admin Console</span>
-                </button>
+                  <span>Verified Platform Support</span>
+                </Link>
               </div>
             </div>
 
@@ -549,14 +539,13 @@ export function HomeShowcase({
                   ))}
                 </ul>
                 <div className="mt-7">
-                  <button
-                    type="button"
-                    onClick={() => void handleEnterWorkspace(currentTab.role, currentTab.href)}
+                  <Link
+                    href={currentTab.href}
                     className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#0A1628] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0E63B0]"
                   >
                     <span>{currentTab.cta}</span>
                     <ArrowRight className="size-4" />
-                  </button>
+                  </Link>
                 </div>
               </div>
             </div>

@@ -2,10 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
 import type { UserRole } from '@/lib/types';
 
@@ -28,14 +26,7 @@ interface WorkspaceShellProps {
   children: React.ReactNode;
 }
 
-const ROLE_TARGETS: { role: UserRole; label: string; href: string }[] = [
-  { role: 'customer', label: 'Customer', href: '/customer' },
-  { role: 'professional', label: 'Professional', href: '/dashboard' },
-  { role: 'admin', label: 'Admin', href: '/admin' },
-];
-
 export function WorkspaceShell({
-  role,
   roleTitle,
   userName,
   userSubtitle,
@@ -45,17 +36,9 @@ export function WorkspaceShell({
   primaryAction,
   children,
 }: WorkspaceShellProps) {
-  const router = useRouter();
-  const { switchRole } = useAppSession();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const activeLabel = navItems.find((n) => n.id === activeTab)?.label ?? 'Overview';
-
-  const handleSwitch = async (targetRole: UserRole, href: string) => {
-    if (targetRole === role) return;
-    await switchRole(targetRole);
-    router.push(href);
-  };
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -110,30 +93,10 @@ export function WorkspaceShell({
         </nav>
       </div>
 
-      {/* Switch Workspace Portal */}
       <div className="mt-6 border-t border-slate-200 pt-4">
-        <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-          Switch Dashboard
-        </p>
-        <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-          {ROLE_TARGETS.map((item) => (
-            <button
-              key={item.role}
-              type="button"
-              onClick={() => void handleSwitch(item.role, item.href)}
-              className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors ${
-                role === item.role
-                  ? 'bg-white text-[#0A1628] shadow-xs'
-                  : 'text-slate-600 hover:text-[#0A1628]'
-              }`}
-            >
-              {item.label === 'Professional' ? 'Pro' : item.label}
-            </button>
-          ))}
-        </div>
         <Link
           href="/find-pro"
-          className="mt-3 block text-xs font-medium text-[#0E63B0] hover:underline"
+          className="block text-xs font-medium text-[#0E63B0] hover:underline"
         >
           ← Back to Specialists Map
         </Link>

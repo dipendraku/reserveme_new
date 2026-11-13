@@ -5,21 +5,18 @@ import { sendTransactionalEmail } from '@/lib/email.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus, getSupabaseServerAnon } from '@/lib/supabase.server';
 import {
   bumpStoreVersion,
-  getDefaultUserForRole,
   getStore,
-  resolveSessionUser,
   setUserPassword,
   syncUserToSupabase,
   verifyUserPassword,
 } from '@/lib/store.server';
 import type { UserAccount, UserRole } from '@/lib/types';
 
-const VALID_ROLES = new Set<UserRole>(['customer', 'professional', 'admin']);
-
 function setSessionCookies(res: NextResponse, user: UserAccount) {
   res.cookies.set('reserveme_uid', user.id, {
     path: '/',
     maxAge: 60 * 60 * 24 * 30,
+    httpOnly: true,
     sameSite: 'lax',
   });
   res.cookies.set('reserveme_role', user.role, {
@@ -29,14 +26,50 @@ function setSessionCookies(res: NextResponse, user: UserAccount) {
   });
 }
 
+function clearSessionCookies(res: NextResponse) {
+  res.cookies.set('reserveme_uid', '', { path: '/', maxAge: 0 });
+  res.cookies.set('reserveme_role', '', { path: '/', maxAge: 0 });
+}
+
 export async function GET() {
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
-  const roleCookie = cookieStore.get('reserveme_role')?.value as UserRole | undefined;
-  const role = roleCookie && VALID_ROLES.has(roleCookie) ? roleCookie : 'customer';
 
-  const user = resolveSessionUser(uid, role);
+  if (!uid) {
+    return NextResponse.json(
+      {
+        user: null,
+        providerId: null,
+        backend: getSupabaseBackendStatus(),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store',
+        },
+      }
+    );
+  }
+
   const store = getStore();
+  const user = store.users.find((u) => u.id === uid) ?? null;
+
+  if (!user || user.suspended) {
+    const res = NextResponse.json(
+      {
+        user: null,
+        providerId: null,
+        backend: getSupabaseBackendStatus(),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store',
+        },
+      }
+    );
+    clearSessionCookies(res);
+    return res;
+  }
+
   const linkedPro = store.professionals.find((p) => p.userId === user.id) ?? null;
 
   return NextResponse.json(
@@ -55,7 +88,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
-    action?: 'switch_role' | 'login' | 'signup' | 'google_oauth';
+    action?: 'login' | 'signup' | 'google_oauth';
     role?: UserRole;
     email?: string;
     password?: string;
@@ -67,15 +100,6 @@ export async function POST(request: Request) {
   };
 
   const store = getStore();
-  const cookieStore = await cookies();
-
-  if (body.action === 'switch_role') {
-    const targetRole = body.role && VALID_ROLES.has(body.role) ? body.role : 'customer';
-    const user = getDefaultUserForRole(targetRole);
-    const res = NextResponse.json({ user, switched: true });
-    setSessionCookies(res, user);
-    return res;
-  }
 
   if (body.action === 'login') {
     const email = (body.email ?? '').trim().toLowerCase();
@@ -127,12 +151,12 @@ export async function POST(request: Request) {
 
     if (existing.suspended) {
       return NextResponse.json(
-        { error: 'This account is currently suspended.' },
+        { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
         { status: 403 }
       );
     }
 
-    // Verify password locally (or via Supabase if user has no local hash yet)
+    // Verify password locally or via Supabase
     const hasLocalHash = Boolean(store.passwordHashes[existing.id]);
     let authenticated = hasLocalHash ? verifyUserPassword(existing.id, password) : false;
 
@@ -149,7 +173,7 @@ export async function POST(request: Request) {
 
     if (!authenticated) {
       return NextResponse.json(
-        { error: 'Incorrect password. Please check your credentials and try again.' },
+        { error: 'Incorrect password. Please verify your credentials.' },
         { status: 401 }
       );
     }
@@ -181,13 +205,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // Security policy: Public signup strictly creates Customer accounts only.
-    // Only Admins can create Professional login details or promote Customer -> Professional.
+    // Security: Public registration creates Customer accounts only.
+    // Professional and Admin accounts must be created from Admin Console.
     if (body.role && body.role !== 'customer') {
       return NextResponse.json(
         {
           error:
-            'Public signup is restricted to Customer accounts. Only an Admin can provision Professional accounts or upgrade roles.',
+            'Public registration creates Customer accounts only. Professional and Admin accounts are provisioned exclusively by administrators.',
         },
         { status: 403 }
       );
@@ -196,12 +220,11 @@ export async function POST(request: Request) {
     const existing = store.users.find((u) => u.email.toLowerCase() === email);
     if (existing) {
       return NextResponse.json(
-        { error: 'An account with this email already exists.' },
+        { error: 'An account with this email address already exists. Please sign in.' },
         { status: 409 }
       );
     }
 
-    // Sync to Supabase Auth if configured
     const supabaseAdmin = getSupabaseAdmin();
     if (supabaseAdmin) {
       await supabaseAdmin.auth.admin
@@ -223,7 +246,7 @@ export async function POST(request: Request) {
       role: 'customer',
       authProvider: 'password',
       avatarUrl: '/images/pro_avatar_sophia.jpg',
-      address: body.address?.trim() || '500 Market St',
+      address: body.address?.trim() || 'San Francisco, CA',
       city: body.city?.trim() || 'San Francisco, CA',
       suspended: false,
       walletBalanceCents: 0,
@@ -240,9 +263,9 @@ export async function POST(request: Request) {
     const emailLog = await sendTransactionalEmail({
       to: newUser.email,
       recipientName: newUser.name,
-      subject: 'Welcome to ReserveMe — Your Customer Account is Ready',
+      subject: 'Welcome to ReserveMe — Your Account is Ready',
       template: 'welcome',
-      text: `Hi ${newUser.name},\n\nWelcome to ReserveMe! Your customer account (${newUser.email}) is active. Browse verified local specialists on the map and manage all bookings from your Customer Dashboard.`,
+      text: `Hi ${newUser.name},\n\nWelcome to ReserveMe! Your customer account (${newUser.email}) is active. Browse verified local specialists on the map and reserve appointments instantly.`,
     });
 
     const res = NextResponse.json({ user: newUser, emailSent: emailLog }, { status: 201 });
@@ -268,7 +291,7 @@ export async function POST(request: Request) {
         name: name || email.split('@')[0],
         email,
         phone: '+1 (415) 555-0180',
-        role: 'customer', // New Google sign-ins always start as Customer
+        role: 'customer',
         authProvider: 'google',
         avatarUrl: body.avatarUrl || '/images/pro_avatar_sophia.jpg',
         address: 'San Francisco, CA',
@@ -286,7 +309,7 @@ export async function POST(request: Request) {
     } else {
       if (user.suspended) {
         return NextResponse.json(
-          { error: 'This account is currently suspended.' },
+          { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
           { status: 403 }
         );
       }
@@ -303,7 +326,7 @@ export async function POST(request: Request) {
         recipientName: user.name,
         subject: 'Welcome to ReserveMe (Google Sign-In)',
         template: 'welcome',
-        text: `Hi ${user.name},\n\nYou signed in with Google as a ReserveMe Customer (${user.email}). Explore local specialists on the map and manage bookings in your Customer Dashboard.`,
+        text: `Hi ${user.name},\n\nYou signed in with Google as a ReserveMe Customer (${user.email}). Discover local specialists and manage reservations with ease.`,
       });
     }
 
@@ -312,13 +335,11 @@ export async function POST(request: Request) {
     return res;
   }
 
-  const currentUid = cookieStore.get('reserveme_uid')?.value;
-  return NextResponse.json({ user: resolveSessionUser(currentUid, 'customer') });
+  return NextResponse.json({ error: 'Invalid action.' }, { status: 400 });
 }
 
 export async function DELETE() {
-  const res = NextResponse.json({ signedOut: true });
-  res.cookies.delete('reserveme_uid');
-  res.cookies.delete('reserveme_role');
+  const res = NextResponse.json({ signedOut: true, user: null });
+  clearSessionCookies(res);
   return res;
 }
