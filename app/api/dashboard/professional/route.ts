@@ -1,14 +1,19 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { notifyNextQueuedCustomer } from '@/lib/notifications.server';
 import {
   addServiceToProvider,
   buildSevenDaySeries,
   bumpStoreVersion,
+  chargeCustomerWallet,
+  computeBookingTotals,
   findProfessionalByUserId,
   getProviderCrmClients,
   getStore,
   recomputeProviderRatings,
   resolveSessionUser,
+  syncBookingToSupabase,
+  syncProfessionalToSupabase,
   updateBookingStatus,
 } from '@/lib/store.server';
 import type { BookingStatus, WeeklySlot } from '@/lib/types';
@@ -18,9 +23,7 @@ async function getActiveProfessional() {
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
   const user = resolveSessionUser(uid, 'professional');
   const store = getStore();
-  const linked =
-    findProfessionalByUserId(user.id) ??
-    store.professionals[0];
+  const linked = findProfessionalByUserId(user.id) ?? store.professionals[0];
   return { user, provider: linked };
 }
 
@@ -31,7 +34,15 @@ export async function GET() {
 
   const appointments = store.bookings
     .filter((b) => b.providerId === provider.id)
-    .sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`));
+    .sort((a, b) => {
+      const aActive = a.status === 'pending' || a.status === 'confirmed' || a.status === 'checked_in';
+      const bActive = b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in';
+      if (aActive && bActive) {
+        const qDiff = (a.queueOrder ?? 99) - (b.queueOrder ?? 99);
+        if (qDiff !== 0) return qDiff;
+      }
+      return `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`);
+    });
 
   const reviews = store.reviews
     .filter((r) => r.providerId === provider.id)
@@ -68,6 +79,12 @@ export async function GET() {
       clients,
       reviews,
       categories: store.settings.categories,
+      localAddresses: store.settings.localAddresses,
+      pricingConfig: {
+        taxPercent: store.settings.taxPercent,
+        defaultPlatformFeeCents: store.settings.defaultPlatformFeeCents,
+        maxGalleryImagesPerPro: store.settings.maxGalleryImagesPerPro,
+      },
       meta: { queryMs: Math.max(1, Math.round(performance.now() - startedAt)) },
     },
     { headers: { 'Cache-Control': 'no-store' } }
@@ -81,14 +98,22 @@ export async function POST(request: Request) {
     action?:
       | 'toggle_booking_enabled'
       | 'update_booking_status'
+      | 'reorder_queue'
       | 'deliver_service'
+      | 'pos_add_service'
+      | 'pos_remove_service'
+      | 'pos_complete_checkout'
       | 'create_service'
+      | 'update_service'
       | 'toggle_service'
       | 'delete_service'
       | 'reply_review'
       | 'update_hours'
+      | 'add_gallery_image'
+      | 'remove_gallery_image'
       | 'update_profile';
     bookingId?: string;
+    direction?: 'up' | 'down';
     status?: BookingStatus;
     paymentMethod?: string;
     serviceId?: string;
@@ -97,14 +122,22 @@ export async function POST(request: Request) {
     category?: string;
     durationMin?: number;
     priceCents?: number;
+    active?: boolean;
     reviewId?: string;
     reply?: string;
     weeklyHours?: WeeklySlot[];
+    imageUrl?: string;
     businessName?: string;
     tagline?: string;
+    descriptionText?: string;
     phone?: string;
     address?: string;
     neighborhood?: string;
+    country?: string;
+    state?: string;
+    district?: string;
+    landmark?: string;
+    averageWaitMinutes?: number;
     latitude?: number;
     longitude?: number;
     paymentMethods?: string[];
@@ -113,22 +146,197 @@ export async function POST(request: Request) {
   if (body.action === 'toggle_booking_enabled') {
     provider.bookingEnabled = !provider.bookingEnabled;
     bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
     return NextResponse.json({ bookingEnabled: provider.bookingEnabled });
+  }
+
+  if (body.action === 'reorder_queue' && body.bookingId && body.direction) {
+    const activeList = store.bookings
+      .filter(
+        (b) =>
+          b.providerId === provider.id &&
+          (b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in')
+      )
+      .sort((a, b) => (a.queueOrder ?? 99) - (b.queueOrder ?? 99));
+
+    const idx = activeList.findIndex((b) => b.id === body.bookingId);
+    if (idx === -1) {
+      return NextResponse.json({ error: 'Active queue reservation not found.' }, { status: 404 });
+    }
+    const swapIdx = body.direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx >= 0 && swapIdx < activeList.length) {
+      const temp = activeList[idx];
+      activeList[idx] = activeList[swapIdx];
+      activeList[swapIdx] = temp;
+      const baseWait = Math.max(5, provider.averageWaitMinutes || 10);
+      activeList.forEach((bk, position) => {
+        bk.queueOrder = position + 1;
+        bk.queueMinutes = position === 0 ? Math.min(5, baseWait) : position * baseWait;
+        void syncBookingToSupabase(bk);
+      });
+      bumpStoreVersion();
+    }
+    return NextResponse.json({ message: 'Queue order updated.' });
+  }
+
+  if (body.action === 'pos_add_service' && body.bookingId && body.serviceId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    const service = provider.services.find((s) => s.id === body.serviceId);
+    if (!booking || !service) {
+      return NextResponse.json({ error: 'Reservation or service not found.' }, { status: 404 });
+    }
+    if (!Array.isArray(booking.lineItems) || booking.lineItems.length === 0) {
+      booking.lineItems = [
+        {
+          serviceId: booking.serviceId,
+          name: booking.serviceName,
+          durationMin: booking.durationMin,
+          priceCents: booking.subtotalCents || booking.priceCents,
+          quantity: 1,
+        },
+      ];
+    }
+    const existingItem = booking.lineItems.find((li) => li.serviceId === service.id);
+    if (existingItem) {
+      existingItem.quantity += 1;
+    } else {
+      booking.lineItems.push({
+        serviceId: service.id,
+        name: service.name,
+        durationMin: service.durationMin,
+        priceCents: service.priceCents,
+        quantity: 1,
+      });
+    }
+
+    const totals = computeBookingTotals(
+      booking.lineItems,
+      booking.platformFeeCents ?? provider.platformFeeCents ?? store.settings.defaultPlatformFeeCents,
+      store.settings.taxPercent
+    );
+    booking.subtotalCents = totals.subtotalCents;
+    booking.platformFeeCents = totals.platformFeeCents;
+    booking.taxCents = totals.taxCents;
+    booking.priceCents = totals.totalCents;
+    booking.durationMin = booking.lineItems.reduce((sum, i) => sum + i.durationMin * i.quantity, 0);
+    booking.serviceName = booking.lineItems
+      .map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name))
+      .join(' + ');
+
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({
+      booking,
+      message: `Added ${service.name} to POS bill.`,
+    });
+  }
+
+  if (body.action === 'pos_remove_service' && body.bookingId && body.serviceId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!booking) return NextResponse.json({ error: 'Reservation not found.' }, { status: 404 });
+    if (!Array.isArray(booking.lineItems) || booking.lineItems.length === 0) {
+      return NextResponse.json({ error: 'No removable line items on this order.' }, { status: 400 });
+    }
+
+    const idx = booking.lineItems.findIndex((li) => li.serviceId === body.serviceId);
+    if (idx === -1) {
+      return NextResponse.json({ error: 'Line item not found.' }, { status: 404 });
+    }
+    if (booking.lineItems.length === 1 && booking.lineItems[0].quantity <= 1) {
+      return NextResponse.json(
+        { error: 'An order must retain at least one service item.' },
+        { status: 400 }
+      );
+    }
+
+    if (booking.lineItems[idx].quantity > 1) {
+      booking.lineItems[idx].quantity -= 1;
+    } else {
+      booking.lineItems.splice(idx, 1);
+    }
+
+    const totals = computeBookingTotals(
+      booking.lineItems,
+      booking.platformFeeCents ?? provider.platformFeeCents ?? store.settings.defaultPlatformFeeCents,
+      store.settings.taxPercent
+    );
+    booking.subtotalCents = totals.subtotalCents;
+    booking.platformFeeCents = totals.platformFeeCents;
+    booking.taxCents = totals.taxCents;
+    booking.priceCents = totals.totalCents;
+    booking.durationMin = booking.lineItems.reduce((sum, i) => sum + i.durationMin * i.quantity, 0);
+    booking.serviceName = booking.lineItems
+      .map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name))
+      .join(' + ');
+
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({
+      booking,
+      message: 'Removed service item and recalculated POS total.',
+    });
+  }
+
+  if (
+    (body.action === 'pos_complete_checkout' || body.action === 'deliver_service') &&
+    body.bookingId
+  ) {
+    const existing = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!existing) return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
+
+    const nextStatus: BookingStatus = body.status || 'completed';
+    const paymentMethod = body.paymentMethod || existing.paymentMethod || 'card';
+
+    if (paymentMethod === 'wallet' && existing.paymentStatus !== 'paid') {
+      const charge = chargeCustomerWallet(
+        existing.customerId,
+        existing.priceCents,
+        `POS Checkout: ${existing.serviceName} at ${provider.businessName}`
+      );
+      if (!charge.ok) {
+        return NextResponse.json({ error: charge.error }, { status: 402 });
+      }
+    }
+
+    const updated = updateBookingStatus(existing.id, nextStatus, {
+      paymentStatus: nextStatus === 'completed' ? 'paid' : existing.paymentStatus,
+      paymentMethod,
+    });
+
+    const queueNotification = await notifyNextQueuedCustomer(provider, existing.id);
+
+    return NextResponse.json({
+      booking: updated,
+      queueNotification,
+      message: queueNotification.notifiedBooking
+        ? `Billing settled (${nextStatus}). Notified next customer ${queueNotification.notifiedBooking.customerName} (#${queueNotification.queuePosition}, ~${queueNotification.estimatedWaitMinutes}m wait) via Email & WhatsApp.`
+        : `POS billing settled and status updated to ${nextStatus}.`,
+    });
   }
 
   if (body.action === 'update_booking_status' && body.bookingId && body.status) {
     const updated = updateBookingStatus(body.bookingId, body.status);
     if (!updated) return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
-    return NextResponse.json({ booking: updated, message: `Status updated to ${body.status}.` });
-  }
 
-  if (body.action === 'deliver_service' && body.bookingId) {
-    const updated = updateBookingStatus(body.bookingId, 'completed', {
-      paymentStatus: 'paid',
-      paymentMethod: body.paymentMethod || 'card',
+    let queueNotification = null;
+    if (body.status === 'completed' || body.status === 'cancelled') {
+      queueNotification = await notifyNextQueuedCustomer(provider, updated.id);
+    }
+
+    return NextResponse.json({
+      booking: updated,
+      queueNotification,
+      message:
+        queueNotification?.notifiedBooking
+          ? `Status updated to ${body.status}. Next queued customer (${queueNotification.notifiedBooking.customerName}) notified via Email & WhatsApp.`
+          : `Status updated to ${body.status}.`,
     });
-    if (!updated) return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
-    return NextResponse.json({ booking: updated, message: 'Service completed and payment recorded.' });
   }
 
   if (body.action === 'create_service') {
@@ -142,7 +350,27 @@ export async function POST(request: Request) {
       priceCents: Math.max(0, Number(body.priceCents ?? 8500)),
       active: true,
     });
+    void syncProfessionalToSupabase(provider);
     return NextResponse.json({ service: created, message: 'Service added to catalog.' }, { status: 201 });
+  }
+
+  if (body.action === 'update_service' && body.serviceId) {
+    const srv = provider.services.find((s) => s.id === body.serviceId);
+    if (!srv) return NextResponse.json({ error: 'Service not found.' }, { status: 404 });
+    if (body.name?.trim()) srv.name = body.name.trim();
+    if (body.description !== undefined) srv.description = body.description.trim();
+    if (body.category?.trim()) srv.category = body.category.trim();
+    if (typeof body.durationMin === 'number' && Number.isFinite(body.durationMin)) {
+      srv.durationMin = Math.max(15, Math.round(body.durationMin));
+    }
+    if (typeof body.priceCents === 'number' && Number.isFinite(body.priceCents)) {
+      srv.priceCents = Math.max(0, Math.round(body.priceCents));
+    }
+    if (typeof body.active === 'boolean') srv.active = body.active;
+    recomputeProviderRatings(provider.id);
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({ service: srv, message: 'Service charge & details updated.' });
   }
 
   if (body.action === 'toggle_service' && body.serviceId) {
@@ -151,6 +379,7 @@ export async function POST(request: Request) {
     srv.active = !srv.active;
     recomputeProviderRatings(provider.id);
     bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
     return NextResponse.json({ service: srv });
   }
 
@@ -158,6 +387,7 @@ export async function POST(request: Request) {
     provider.services = provider.services.filter((s) => s.id !== body.serviceId);
     recomputeProviderRatings(provider.id);
     bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
     return NextResponse.json({ deleted: true });
   }
 
@@ -172,17 +402,64 @@ export async function POST(request: Request) {
   if (body.action === 'update_hours' && Array.isArray(body.weeklyHours)) {
     provider.weeklyHours = body.weeklyHours;
     bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
     return NextResponse.json({ weeklyHours: provider.weeklyHours, message: 'Weekly hours saved.' });
+  }
+
+  if (body.action === 'add_gallery_image' && body.imageUrl?.trim()) {
+    const limit = provider.maxGalleryImages || store.settings.maxGalleryImagesPerPro || 6;
+    const current = Array.isArray(provider.galleryImages) ? provider.galleryImages : [];
+    if (current.length >= limit) {
+      return NextResponse.json(
+        { error: `Gallery image limit (${limit}) set by Administrator has been reached.` },
+        { status: 400 }
+      );
+    }
+    const cleanUrl = body.imageUrl.trim();
+    if (!current.includes(cleanUrl)) {
+      provider.galleryImages = [...current, cleanUrl];
+      bumpStoreVersion();
+      void syncProfessionalToSupabase(provider);
+    }
+    return NextResponse.json({
+      galleryImages: provider.galleryImages,
+      message: `Image added (${provider.galleryImages.length}/${limit}).`,
+    });
+  }
+
+  if (body.action === 'remove_gallery_image' && body.imageUrl) {
+    provider.galleryImages = (provider.galleryImages ?? []).filter((img) => img !== body.imageUrl);
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({
+      galleryImages: provider.galleryImages,
+      message: 'Gallery image removed.',
+    });
   }
 
   if (body.action === 'update_profile') {
     if (body.businessName?.trim()) provider.businessName = body.businessName.trim();
     if (body.tagline !== undefined) provider.tagline = body.tagline.trim();
-    if (body.description !== undefined) provider.description = body.description.trim();
+    if (body.descriptionText !== undefined) provider.description = body.descriptionText.trim();
     if (body.category?.trim()) provider.category = body.category.trim();
     if (body.phone?.trim()) provider.phone = body.phone.trim();
     if (body.address?.trim()) provider.address = body.address.trim();
-    if (body.neighborhood?.trim()) provider.neighborhood = body.neighborhood.trim();
+    if (body.country?.trim()) provider.country = body.country.trim();
+    if (body.state?.trim()) provider.state = body.state.trim();
+    if (body.district?.trim()) {
+      provider.district = body.district.trim();
+      provider.city = body.district.trim();
+    }
+    if (body.landmark?.trim()) {
+      provider.landmark = body.landmark.trim();
+      provider.neighborhood = body.landmark.trim();
+    } else if (body.neighborhood?.trim()) {
+      provider.neighborhood = body.neighborhood.trim();
+      provider.landmark = body.neighborhood.trim();
+    }
+    if (typeof body.averageWaitMinutes === 'number' && Number.isFinite(body.averageWaitMinutes)) {
+      provider.averageWaitMinutes = Math.max(1, Math.round(body.averageWaitMinutes));
+    }
     if (typeof body.latitude === 'number' && Number.isFinite(body.latitude)) {
       provider.latitude = body.latitude;
     }
@@ -193,7 +470,8 @@ export async function POST(request: Request) {
       provider.paymentMethods = body.paymentMethods;
     }
     bumpStoreVersion();
-    return NextResponse.json({ provider, message: 'Business profile & map pin updated.' });
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({ provider, message: 'Business profile & live map pin updated.' });
   }
 
   return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 });

@@ -1,10 +1,15 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { sendTransactionalEmail } from '@/lib/email.server';
+import { sendWhatsappNotification } from '@/lib/notifications.server';
 import {
   bumpStoreVersion,
+  chargeCustomerWallet,
   computeAvailableSlots,
+  computeBookingTotals,
   getStore,
   resolveSessionUser,
+  syncBookingToSupabase,
   updateBookingStatus,
 } from '@/lib/store.server';
 import type { BookingRecord, BookingStatus, UserRole } from '@/lib/types';
@@ -51,7 +56,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Selected professional not found.' }, { status: 404 });
   }
   if (!provider.bookingEnabled) {
-    return NextResponse.json({ error: 'This professional is currently paused for new bookings.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'This professional is currently paused for new bookings.' },
+      { status: 400 }
+    );
   }
 
   const service = provider.services.find((s) => s.id === body.serviceId && s.active);
@@ -64,9 +72,13 @@ export async function POST(request: Request) {
   const customerName = (body.customerName ?? sessionUser.name).trim();
   const customerEmail = (body.customerEmail ?? sessionUser.email).trim().toLowerCase();
   const customerPhone = (body.customerPhone ?? sessionUser.phone).trim();
+  const chosenMethod = (body.paymentMethod || provider.paymentMethods[0] || 'card').trim();
 
   if (!date || !time || !customerName || !customerEmail) {
-    return NextResponse.json({ error: 'Please complete date, time, name, and email.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Please complete date, time, name, and email.' },
+      { status: 400 }
+    );
   }
 
   const availableSlots = computeAvailableSlots(provider, date, service.durationMin);
@@ -76,6 +88,44 @@ export async function POST(request: Request) {
       { status: 409 }
     );
   }
+
+  const lineItems = [
+    {
+      serviceId: service.id,
+      name: service.name,
+      durationMin: service.durationMin,
+      priceCents: service.priceCents,
+      quantity: 1,
+    },
+  ];
+  const platformFeeCents =
+    typeof provider.platformFeeCents === 'number'
+      ? provider.platformFeeCents
+      : store.settings.defaultPlatformFeeCents;
+  const totals = computeBookingTotals(lineItems, platformFeeCents, store.settings.taxPercent);
+  const currency = provider.currency || store.settings.defaultCurrency || 'USD';
+
+  let paymentStatus: 'paid' | 'unpaid' = chosenMethod === 'card' || chosenMethod === 'apple_pay' || chosenMethod === 'upi' ? 'paid' : 'unpaid';
+
+  if (chosenMethod === 'wallet') {
+    const walletRes = chargeCustomerWallet(
+      sessionUser.id,
+      totals.totalCents,
+      `${service.name} at ${provider.businessName}`
+    );
+    if (!walletRes.ok) {
+      return NextResponse.json({ error: walletRes.error }, { status: 402 });
+    }
+    paymentStatus = 'paid';
+  }
+
+  const activeQueueCount = store.bookings.filter(
+    (b) =>
+      b.providerId === provider.id &&
+      (b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in')
+  ).length;
+  const queueOrder = activeQueueCount + 1;
+  const queueMinutes = Math.max(provider.averageWaitMinutes || 10, activeQueueCount * (provider.averageWaitMinutes || 10));
 
   const booking: BookingRecord = {
     id: `bk-${Date.now().toString(36)}`,
@@ -88,6 +138,11 @@ export async function POST(request: Request) {
     serviceName: service.name,
     serviceCategory: service.category,
     durationMin: service.durationMin,
+    lineItems,
+    subtotalCents: totals.subtotalCents,
+    platformFeeCents: totals.platformFeeCents,
+    taxCents: totals.taxCents,
+    currency,
     customerId: sessionUser.id,
     customerName,
     customerEmail,
@@ -95,18 +150,50 @@ export async function POST(request: Request) {
     date,
     time,
     status: 'confirmed',
-    paymentStatus: body.paymentMethod === 'card' ? 'paid' : 'unpaid',
-    paymentMethod: body.paymentMethod || 'card',
-    priceCents: service.priceCents,
-    queueMinutes: 0,
+    paymentStatus,
+    paymentMethod: chosenMethod,
+    priceCents: totals.totalCents,
+    queueMinutes,
+    queueOrder,
     notes: (body.notes ?? '').trim(),
     createdAt: new Date().toISOString(),
   };
 
   store.bookings.unshift(booking);
   bumpStoreVersion();
+  void syncBookingToSupabase(booking);
 
-  return NextResponse.json({ booking, message: 'Appointment confirmed.' }, { status: 201 });
+  if (store.settings.emailRemindersEnabled) {
+    await Promise.all([
+      sendTransactionalEmail({
+        to: booking.customerEmail,
+        recipientName: booking.customerName,
+        subject: `Booking Confirmed: ${booking.serviceName} at ${booking.providerBusinessName}`,
+        template: 'booking_confirmed',
+        text: `Hi ${booking.customerName},\n\nYour appointment for ${booking.serviceName} with ${booking.providerBusinessName} (${booking.providerName}) is confirmed for ${booking.date} at ${booking.time}.\nQueue position: #${booking.queueOrder} (Avg wait ~${booking.queueMinutes} min).\nLocation: ${booking.providerAddress}`,
+      }),
+      sendTransactionalEmail({
+        to: provider.email,
+        recipientName: provider.name,
+        subject: `New Appointment: ${booking.customerName} — ${booking.serviceName}`,
+        template: 'booking_confirmed',
+        text: `Hi ${provider.name},\n\n${booking.customerName} (${booking.customerEmail}) booked ${booking.serviceName} on ${booking.date} at ${booking.time}.`,
+      }),
+    ]);
+  }
+
+  if (store.settings.whatsappEnabled && booking.customerPhone) {
+    await sendWhatsappNotification({
+      toPhone: booking.customerPhone,
+      recipientName: booking.customerName,
+      message: `ReserveMe Confirmed: ${booking.serviceName} at ${booking.providerBusinessName} on ${booking.date} at ${booking.time}. Queue #${booking.queueOrder} (~${booking.queueMinutes} min wait).`,
+    });
+  }
+
+  return NextResponse.json(
+    { booking, message: 'Appointment confirmed & notifications dispatched.' },
+    { status: 201 }
+  );
 }
 
 export async function PATCH(request: Request) {

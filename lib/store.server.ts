@@ -1,25 +1,38 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { hashPassword, verifyPassword } from './auth-crypto.server';
+import { getSupabaseAdmin } from './supabase.server';
 import type {
   BookingRecord,
   BookingStatus,
   ClientCrmRecord,
+  EmailLogRecord,
+  LocalAddressEntry,
   PlatformSettings,
   ProfessionalProfile,
   ReviewRecord,
   ServiceItem,
   UserAccount,
   UserRole,
+  WalletTransaction,
   WeeklySlot,
+  WhatsappLogRecord,
 } from './types';
 
 interface ReserveStore {
   users: UserAccount[];
+  passwordHashes: Record<string, string>;
   professionals: ProfessionalProfile[];
   bookings: BookingRecord[];
   reviews: ReviewRecord[];
+  emailLogs: EmailLogRecord[];
+  whatsappLogs: WhatsappLogRecord[];
   savedProvidersByCustomer: Record<string, string[]>;
   settings: PlatformSettings;
   version: number;
 }
+
+const PERSIST_FILE = path.join('/tmp', 'reserveme-store-v3.json');
 
 const DEFAULT_HOURS: WeeklySlot[] = [
   { weekday: 0, label: 'Sunday', enabled: false, startTime: '10:00', endTime: '16:00' },
@@ -31,6 +44,65 @@ const DEFAULT_HOURS: WeeklySlot[] = [
   { weekday: 6, label: 'Saturday', enabled: true, startTime: '10:00', endTime: '16:00' },
 ];
 
+export const DEFAULT_LOCAL_ADDRESSES: LocalAddressEntry[] = [
+  {
+    id: 'loc-1',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Jackson Square',
+  },
+  {
+    id: 'loc-2',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Pacific Heights',
+  },
+  {
+    id: 'loc-3',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Dogpatch',
+  },
+  {
+    id: 'loc-4',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Marina District',
+  },
+  {
+    id: 'loc-5',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Hayes Valley',
+  },
+  {
+    id: 'loc-6',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'Inner Sunset',
+  },
+  {
+    id: 'loc-7',
+    country: 'United States',
+    state: 'California',
+    district: 'San Francisco',
+    landmark: 'SoMa / Civic Center',
+  },
+  {
+    id: 'loc-8',
+    country: 'India',
+    state: 'Maharashtra',
+    district: 'Mumbai',
+    landmark: 'Bandra West',
+  },
+];
+
 function createSeedStore(): ReserveStore {
   const users: UserAccount[] = [
     {
@@ -39,10 +111,38 @@ function createSeedStore(): ReserveStore {
       email: 'maya@example.com',
       phone: '+1 (415) 555-0142',
       role: 'customer',
+      authProvider: 'password',
       avatarUrl: '/images/pro_avatar_sophia.jpg',
       address: '742 Valencia St, Apt 4B',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 12500,
+      savedPaymentMethods: [
+        {
+          id: 'pm-seed-1',
+          type: 'card',
+          label: 'Visa ending in 4242',
+          last4: '4242',
+          expiry: '08/28',
+          isDefault: true,
+        },
+        {
+          id: 'pm-seed-2',
+          type: 'apple_pay',
+          label: 'Apple Pay Express',
+          isDefault: false,
+        },
+      ],
+      walletTransactions: [
+        {
+          id: 'wt-seed-1',
+          type: 'topup',
+          amountCents: 12500,
+          description: 'Initial ReserveMe Wallet Deposit',
+          paymentMethodLabel: 'Visa ending in 4242',
+          createdAt: '2026-11-10T10:00:00Z',
+        },
+      ],
       createdAt: '2026-08-12T10:00:00Z',
       lastActiveAt: '2026-11-13T07:10:00Z',
     },
@@ -52,10 +152,14 @@ function createSeedStore(): ReserveStore {
       email: 'elena@ateliervance.com',
       phone: '+1 (415) 555-0191',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_elena.jpg',
       address: '418 Jackson St, Suite 200',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-05-04T09:30:00Z',
       lastActiveAt: '2026-11-13T07:20:00Z',
     },
@@ -65,10 +169,14 @@ function createSeedStore(): ReserveStore {
       email: 'marcus@kinetixpt.com',
       phone: '+1 (415) 555-0218',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_marcus.jpg',
       address: '1850 Divisadero St',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-06-11T11:15:00Z',
       lastActiveAt: '2026-11-12T18:45:00Z',
     },
@@ -78,10 +186,14 @@ function createSeedStore(): ReserveStore {
       email: 'sophia@mercerframe.studio',
       phone: '+1 (415) 555-0264',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_sophia.jpg',
       address: '550 18th St, Loft 3',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-06-22T14:00:00Z',
       lastActiveAt: '2026-11-12T16:10:00Z',
     },
@@ -91,10 +203,14 @@ function createSeedStore(): ReserveStore {
       email: 'david@formmovement.co',
       phone: '+1 (415) 555-0309',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_david.jpg',
       address: '2140 Chestnut St',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-07-02T08:45:00Z',
       lastActiveAt: '2026-11-13T06:50:00Z',
     },
@@ -104,10 +220,14 @@ function createSeedStore(): ReserveStore {
       email: 'priya@solacelab.skin',
       phone: '+1 (415) 555-0375',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_priya.jpg',
       address: '324 Hayes St, Floor 2',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-07-19T12:00:00Z',
       lastActiveAt: '2026-11-12T20:05:00Z',
     },
@@ -117,10 +237,14 @@ function createSeedStore(): ReserveStore {
       email: 'lucas@cedarsound.org',
       phone: '+1 (415) 555-0412',
       role: 'professional',
+      authProvider: 'admin_provisioned',
       avatarUrl: '/images/pro_avatar_lucas.jpg',
       address: '912 Irving St',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-08-03T15:20:00Z',
       lastActiveAt: '2026-11-11T19:40:00Z',
     },
@@ -130,10 +254,14 @@ function createSeedStore(): ReserveStore {
       email: 'admin@reserveme.org',
       phone: '+1 (415) 555-0100',
       role: 'admin',
+      authProvider: 'password',
       avatarUrl: '/images/pro_avatar_marcus.jpg',
       address: '101 Howard St, Suite 400',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: '2026-01-15T08:00:00Z',
       lastActiveAt: '2026-11-13T07:25:00Z',
     },
@@ -143,10 +271,23 @@ function createSeedStore(): ReserveStore {
       email: 'jordan.patel@example.com',
       phone: '+1 (415) 555-0488',
       role: 'customer',
+      authProvider: 'password',
       avatarUrl: '/images/pro_avatar_david.jpg',
       address: '410 Folsom St',
       city: 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 5000,
+      savedPaymentMethods: [
+        {
+          id: 'pm-seed-3',
+          type: 'card',
+          label: 'Mastercard ending in 8810',
+          last4: '8810',
+          expiry: '11/27',
+          isDefault: true,
+        },
+      ],
+      walletTransactions: [],
       createdAt: '2026-09-09T10:30:00Z',
       lastActiveAt: '2026-11-12T13:15:00Z',
     },
@@ -164,12 +305,18 @@ function createSeedStore(): ReserveStore {
         'A quiet, daylight-filled salon in Jackson Square specializing in tailored dry cuts, dimensional balayage, and scalp restoration treatments.',
       avatarUrl: '/images/pro_avatar_elena.jpg',
       coverUrl: '/images/hero_reserve_studio.jpg',
+      galleryImages: ['/images/hero_reserve_studio.jpg', '/images/bento_workspace_cockpit.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0191',
       email: 'elena@ateliervance.com',
       website: 'https://ateliervance.example.com',
       address: '418 Jackson St, Suite 200, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Jackson Square',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Jackson Square',
       latitude: 37.7964,
       longitude: -122.4024,
       verified: true,
@@ -177,11 +324,14 @@ function createSeedStore(): ReserveStore {
       establishedYear: 2019,
       staffCount: 4,
       averageRating: 4.9,
-      reviewCount: 3,
+      reviewCount: 2,
       startingPriceCents: 9500,
+      averageWaitMinutes: 10,
       nextAvailableLabel: 'Today, 2:30 PM',
-      paymentMethods: ['card', 'cash', 'apple_pay'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'cash', 'apple_pay'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-elena-1',
@@ -226,12 +376,18 @@ function createSeedStore(): ReserveStore {
         'Evidence-driven physical therapy clinic helping runners, cyclists, and desk professionals resolve chronic pain and build resilient movement.',
       avatarUrl: '/images/pro_avatar_marcus.jpg',
       coverUrl: '/images/hero_reserve_studio.jpg',
+      galleryImages: ['/images/hero_reserve_studio.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0218',
       email: 'marcus@kinetixpt.com',
       website: 'https://kinetixpt.example.com',
       address: '1850 Divisadero St, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Pacific Heights',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Pacific Heights',
       latitude: 37.7867,
       longitude: -122.4398,
       verified: true,
@@ -239,11 +395,14 @@ function createSeedStore(): ReserveStore {
       establishedYear: 2020,
       staffCount: 3,
       averageRating: 5.0,
-      reviewCount: 2,
+      reviewCount: 1,
       startingPriceCents: 11000,
+      averageWaitMinutes: 8,
       nextAvailableLabel: 'Today, 4:00 PM',
-      paymentMethods: ['card', 'hsa', 'cash'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'hsa', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-marcus-1',
@@ -288,12 +447,18 @@ function createSeedStore(): ReserveStore {
         'Natural-light loft studio in Dogpatch offering executive headshots, founder brand storytelling, and architectural product campaigns.',
       avatarUrl: '/images/pro_avatar_sophia.jpg',
       coverUrl: '/images/bento_workspace_cockpit.jpg',
+      galleryImages: ['/images/bento_workspace_cockpit.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0264',
       email: 'sophia@mercerframe.studio',
       website: 'https://mercerframe.example.com',
       address: '550 18th St, Loft 3, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Dogpatch',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Dogpatch',
       latitude: 37.7629,
       longitude: -122.3885,
       verified: true,
@@ -301,11 +466,14 @@ function createSeedStore(): ReserveStore {
       establishedYear: 2021,
       staffCount: 2,
       averageRating: 4.8,
-      reviewCount: 2,
+      reviewCount: 1,
       startingPriceCents: 22000,
+      averageWaitMinutes: 15,
       nextAvailableLabel: 'Tomorrow, 10:00 AM',
-      paymentMethods: ['card', 'invoice'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'invoice'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-sophia-1',
@@ -350,12 +518,18 @@ function createSeedStore(): ReserveStore {
         'Boutique Marina training studio combining precision reformer Pilates with functional kettlebell strength in private and semi-private sessions.',
       avatarUrl: '/images/pro_avatar_david.jpg',
       coverUrl: '/images/hero_reserve_studio.jpg',
+      galleryImages: ['/images/hero_reserve_studio.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0309',
       email: 'david@formmovement.co',
       website: 'https://formmovement.example.com',
       address: '2140 Chestnut St, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Marina District',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Marina District',
       latitude: 37.8004,
       longitude: -122.4388,
       verified: true,
@@ -363,11 +537,14 @@ function createSeedStore(): ReserveStore {
       establishedYear: 2022,
       staffCount: 5,
       averageRating: 4.9,
-      reviewCount: 2,
+      reviewCount: 0,
       startingPriceCents: 8500,
+      averageWaitMinutes: 5,
       nextAvailableLabel: 'Today, 5:15 PM',
-      paymentMethods: ['card', 'apple_pay', 'cash'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'apple_pay', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-david-1',
@@ -412,12 +589,18 @@ function createSeedStore(): ReserveStore {
         'Calm, clinical skincare practice focused on barrier repair, lymphatic sculpting, and non-invasive dermal resurfacing.',
       avatarUrl: '/images/pro_avatar_priya.jpg',
       coverUrl: '/images/hero_reserve_studio.jpg',
+      galleryImages: ['/images/hero_reserve_studio.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0375',
       email: 'priya@solacelab.skin',
       website: 'https://solacelab.example.com',
       address: '324 Hayes St, Floor 2, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Hayes Valley',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Hayes Valley',
       latitude: 37.7769,
       longitude: -122.4219,
       verified: true,
@@ -425,11 +608,14 @@ function createSeedStore(): ReserveStore {
       establishedYear: 2020,
       staffCount: 3,
       averageRating: 4.9,
-      reviewCount: 2,
+      reviewCount: 1,
       startingPriceCents: 14000,
+      averageWaitMinutes: 10,
       nextAvailableLabel: 'Tomorrow, 11:30 AM',
-      paymentMethods: ['card', 'cash'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-priya-1',
@@ -474,24 +660,33 @@ function createSeedStore(): ReserveStore {
         'Warm, cedar-lined Inner Sunset teaching studio offering 1-on-1 guitar mastery, ear training, and Ableton production mentorship.',
       avatarUrl: '/images/pro_avatar_lucas.jpg',
       coverUrl: '/images/bento_workspace_cockpit.jpg',
+      galleryImages: ['/images/bento_workspace_cockpit.jpg'],
+      maxGalleryImages: 6,
       phone: '+1 (415) 555-0412',
       email: 'lucas@cedarsound.org',
       website: 'https://cedarsound.example.com',
       address: '912 Irving St, San Francisco, CA',
       city: 'San Francisco',
       neighborhood: 'Inner Sunset',
+      country: 'United States',
+      state: 'California',
+      district: 'San Francisco',
+      landmark: 'Inner Sunset',
       latitude: 37.7638,
       longitude: -122.4677,
       verified: false,
-      bookingEnabled: true,
+      bookingEnabled: false,
       establishedYear: 2023,
       staffCount: 1,
       averageRating: 4.8,
-      reviewCount: 1,
+      reviewCount: 0,
       startingPriceCents: 7500,
-      nextAvailableLabel: 'Today, 3:00 PM',
-      paymentMethods: ['card', 'cash'],
-      weeklyHours: DEFAULT_HOURS.map(slot => ({ ...slot })),
+      averageWaitMinutes: 20,
+      nextAvailableLabel: 'Waitlist Open',
+      currency: 'USD',
+      platformFeeCents: 500,
+      paymentMethods: ['card', 'wallet', 'cash'],
+      weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
       services: [
         {
           id: 'srv-lucas-1',
@@ -546,6 +741,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Signature Architectural Cut & Finish',
       serviceCategory: 'Beauty & Grooming',
       durationMin: 60,
+      lineItems: [
+        {
+          serviceId: 'srv-elena-1',
+          name: 'Signature Architectural Cut & Finish',
+          durationMin: 60,
+          priceCents: 13500,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 13500,
+      platformFeeCents: 500,
+      taxCents: 1148,
+      currency: 'USD',
       customerId: 'user-customer-1',
       customerName: 'Maya Lin',
       customerEmail: 'maya@example.com',
@@ -555,8 +763,9 @@ function createSeedStore(): ReserveStore {
       status: 'confirmed',
       paymentStatus: 'unpaid',
       paymentMethod: 'card',
-      priceCents: 13500,
-      queueMinutes: 0,
+      priceCents: 15148,
+      queueMinutes: 10,
+      queueOrder: 2,
       notes: 'Prefer dry layering around collarbone.',
       createdAt: '2026-11-11T16:12:00Z',
     },
@@ -571,6 +780,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Bespoke Clinical Barrier Facial',
       serviceCategory: 'Beauty & Grooming',
       durationMin: 75,
+      lineItems: [
+        {
+          serviceId: 'srv-priya-1',
+          name: 'Bespoke Clinical Barrier Facial',
+          durationMin: 75,
+          priceCents: 18500,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 18500,
+      platformFeeCents: 500,
+      taxCents: 1573,
+      currency: 'USD',
       customerId: 'user-customer-1',
       customerName: 'Maya Lin',
       customerEmail: 'maya@example.com',
@@ -580,8 +802,9 @@ function createSeedStore(): ReserveStore {
       status: 'pending',
       paymentStatus: 'unpaid',
       paymentMethod: 'card',
-      priceCents: 18500,
-      queueMinutes: 5,
+      priceCents: 20573,
+      queueMinutes: 10,
+      queueOrder: 1,
       notes: 'Sensitive skin around cheeks.',
       createdAt: '2026-11-12T09:40:00Z',
     },
@@ -596,6 +819,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Initial Biomechanical Assessment',
       serviceCategory: 'Health & Wellness',
       durationMin: 60,
+      lineItems: [
+        {
+          serviceId: 'srv-marcus-1',
+          name: 'Initial Biomechanical Assessment',
+          durationMin: 60,
+          priceCents: 17500,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 17500,
+      platformFeeCents: 500,
+      taxCents: 1488,
+      currency: 'USD',
       customerId: 'user-customer-1',
       customerName: 'Maya Lin',
       customerEmail: 'maya@example.com',
@@ -605,8 +841,9 @@ function createSeedStore(): ReserveStore {
       status: 'completed',
       paymentStatus: 'paid',
       paymentMethod: 'card',
-      priceCents: 17500,
+      priceCents: 19488,
       queueMinutes: 0,
+      queueOrder: 1,
       notes: 'Right shoulder mobility check.',
       createdAt: '2026-11-04T13:00:00Z',
     },
@@ -621,6 +858,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Lived-In Dimensional Balayage',
       serviceCategory: 'Beauty & Grooming',
       durationMin: 150,
+      lineItems: [
+        {
+          serviceId: 'srv-elena-2',
+          name: 'Lived-In Dimensional Balayage',
+          durationMin: 150,
+          priceCents: 28000,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 28000,
+      platformFeeCents: 500,
+      taxCents: 2380,
+      currency: 'USD',
       customerId: 'user-customer-2',
       customerName: 'Jordan Patel',
       customerEmail: 'jordan.patel@example.com',
@@ -630,8 +880,9 @@ function createSeedStore(): ReserveStore {
       status: 'checked_in',
       paymentStatus: 'unpaid',
       paymentMethod: 'apple_pay',
-      priceCents: 28000,
-      queueMinutes: 10,
+      priceCents: 30880,
+      queueMinutes: 5,
+      queueOrder: 1,
       notes: 'Warm honey tone.',
       createdAt: '2026-11-10T11:20:00Z',
     },
@@ -646,6 +897,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Restorative Scalp Ritual',
       serviceCategory: 'Beauty & Grooming',
       durationMin: 45,
+      lineItems: [
+        {
+          serviceId: 'srv-elena-3',
+          name: 'Restorative Scalp Ritual',
+          durationMin: 45,
+          priceCents: 9500,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 9500,
+      platformFeeCents: 500,
+      taxCents: 808,
+      currency: 'USD',
       customerId: 'user-customer-1',
       customerName: 'Maya Lin',
       customerEmail: 'maya@example.com',
@@ -655,8 +919,9 @@ function createSeedStore(): ReserveStore {
       status: 'completed',
       paymentStatus: 'paid',
       paymentMethod: 'card',
-      priceCents: 9500,
+      priceCents: 10808,
       queueMinutes: 0,
+      queueOrder: 1,
       notes: '',
       createdAt: '2026-11-01T14:00:00Z',
     },
@@ -671,6 +936,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Signature Architectural Cut & Finish',
       serviceCategory: 'Beauty & Grooming',
       durationMin: 60,
+      lineItems: [
+        {
+          serviceId: 'srv-elena-1',
+          name: 'Signature Architectural Cut & Finish',
+          durationMin: 60,
+          priceCents: 13500,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 13500,
+      platformFeeCents: 500,
+      taxCents: 1148,
+      currency: 'USD',
       customerId: 'user-customer-ext-1',
       customerName: 'Claire Donovan',
       customerEmail: 'claire.d@example.com',
@@ -680,8 +958,9 @@ function createSeedStore(): ReserveStore {
       status: 'confirmed',
       paymentStatus: 'unpaid',
       paymentMethod: 'cash',
-      priceCents: 13500,
-      queueMinutes: 0,
+      priceCents: 15148,
+      queueMinutes: 15,
+      queueOrder: 3,
       notes: 'First visit.',
       createdAt: '2026-11-12T18:00:00Z',
     },
@@ -696,6 +975,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Private Reformer Pilates (1:1)',
       serviceCategory: 'Fitness & Movement',
       durationMin: 55,
+      lineItems: [
+        {
+          serviceId: 'srv-david-1',
+          name: 'Private Reformer Pilates (1:1)',
+          durationMin: 55,
+          priceCents: 12000,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 12000,
+      platformFeeCents: 500,
+      taxCents: 1020,
+      currency: 'USD',
       customerId: 'user-customer-2',
       customerName: 'Jordan Patel',
       customerEmail: 'jordan.patel@example.com',
@@ -705,8 +997,9 @@ function createSeedStore(): ReserveStore {
       status: 'confirmed',
       paymentStatus: 'paid',
       paymentMethod: 'card',
-      priceCents: 12000,
-      queueMinutes: 0,
+      priceCents: 13520,
+      queueMinutes: 5,
+      queueOrder: 1,
       notes: '',
       createdAt: '2026-11-11T10:00:00Z',
     },
@@ -721,6 +1014,19 @@ function createSeedStore(): ReserveStore {
       serviceName: 'Executive Editorial Portrait Session',
       serviceCategory: 'Creative & Photo',
       durationMin: 90,
+      lineItems: [
+        {
+          serviceId: 'srv-sophia-1',
+          name: 'Executive Editorial Portrait Session',
+          durationMin: 90,
+          priceCents: 34000,
+          quantity: 1,
+        },
+      ],
+      subtotalCents: 34000,
+      platformFeeCents: 500,
+      taxCents: 2890,
+      currency: 'USD',
       customerId: 'user-customer-ext-2',
       customerName: 'Hannah Park',
       customerEmail: 'hannah.park@example.com',
@@ -730,8 +1036,9 @@ function createSeedStore(): ReserveStore {
       status: 'completed',
       paymentStatus: 'paid',
       paymentMethod: 'card',
-      priceCents: 34000,
+      priceCents: 37390,
       queueMinutes: 0,
+      queueOrder: 1,
       notes: 'Press kit portraits.',
       createdAt: '2026-11-07T09:15:00Z',
     },
@@ -747,8 +1054,10 @@ function createSeedStore(): ReserveStore {
       customerId: 'user-customer-1',
       customerName: 'Maya Lin',
       rating: 5,
-      comment: 'Quiet, unhurried studio and the scalp ritual made an immediate difference. Booking and check-in took under a minute.',
-      reply: 'Thank you so much, Maya! Looking forward to seeing you for your architectural cut tomorrow.',
+      comment:
+        'Quiet, unhurried studio and the scalp ritual made an immediate difference. Booking and check-in took under a minute.',
+      reply:
+        'Thank you so much, Maya! Looking forward to seeing you for your architectural cut tomorrow.',
       status: 'published',
       createdAt: '2026-11-02T17:30:00Z',
     },
@@ -773,7 +1082,8 @@ function createSeedStore(): ReserveStore {
       customerId: 'user-customer-2',
       customerName: 'Jordan Patel',
       rating: 5,
-      comment: 'Marcus pinpointed my ankle mobility bottleneck within 15 minutes and gave a clear 3-week plan.',
+      comment:
+        'Marcus pinpointed my ankle mobility bottleneck within 15 minutes and gave a clear 3-week plan.',
       reply: 'Great working with you, Jordan — keep up the calf eccentric progressions!',
       status: 'published',
       createdAt: '2026-11-05T19:00:00Z',
@@ -786,7 +1096,8 @@ function createSeedStore(): ReserveStore {
       customerId: 'user-customer-ext-2',
       customerName: 'Hannah Park',
       rating: 5,
-      comment: 'Sophia made the entire shoot feel effortless and delivered crisp natural-light portraits within 48 hours.',
+      comment:
+        'Sophia made the entire shoot feel effortless and delivered crisp natural-light portraits within 48 hours.',
       reply: '',
       status: 'published',
       createdAt: '2026-11-11T16:40:00Z',
@@ -799,7 +1110,8 @@ function createSeedStore(): ReserveStore {
       customerId: 'user-customer-ext-1',
       customerName: 'Claire Donovan',
       rating: 5,
-      comment: 'Thoughtful clinical approach without pushy upsells. Skin felt calm and hydrated all week.',
+      comment:
+        'Thoughtful clinical approach without pushy upsells. Skin felt calm and hydrated all week.',
       reply: 'So glad your skin loved the barrier protocol, Claire!',
       status: 'published',
       createdAt: '2026-11-08T14:20:00Z',
@@ -820,15 +1132,70 @@ function createSeedStore(): ReserveStore {
     emailRemindersEnabled: true,
     smsRemindersEnabled: true,
     whatsappEnabled: true,
+    whatsappSenderNumber: '+1 (415) 555-0100',
+    autoNotifyNextQueue: true,
     autoApproveProviders: false,
     defaultCity: 'San Francisco, CA',
+    defaultCurrency: 'USD',
+    supportedCurrencies: ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD'],
+    defaultPlatformFeeCents: 500,
+    maxGalleryImagesPerPro: 6,
+    availablePaymentMethods: ['card', 'wallet', 'cash', 'apple_pay', 'upi', 'hsa', 'invoice'],
+    localAddresses: DEFAULT_LOCAL_ADDRESSES,
   };
+
+  const defaultDemoHash = hashPassword('Reserve123!');
+  const passwordHashes: Record<string, string> = {};
+  for (const u of users) {
+    passwordHashes[u.id] = defaultDemoHash;
+  }
+
+  const emailLogs: EmailLogRecord[] = [
+    {
+      id: 'mail-seed-1',
+      recipientEmail: 'maya@example.com',
+      recipientName: 'Maya Lin',
+      subject: 'Booking Confirmed: Signature Architectural Cut & Finish',
+      template: 'booking_confirmed',
+      bodyPreview: 'Your visit with Atelier Vance Hair & Color is confirmed for tomorrow at 2:30 PM.',
+      provider: 'supabase',
+      deliveryStatus: 'sent',
+      createdAt: '2026-11-11T16:12:05Z',
+    },
+    {
+      id: 'mail-seed-2',
+      recipientEmail: 'elena@ateliervance.com',
+      recipientName: 'Elena Vance',
+      subject: 'New Appointment Scheduled — Maya Lin',
+      template: 'booking_confirmed',
+      bodyPreview: 'Maya Lin reserved Signature Architectural Cut & Finish tomorrow at 2:30 PM.',
+      provider: 'supabase',
+      deliveryStatus: 'sent',
+      createdAt: '2026-11-11T16:12:06Z',
+    },
+  ];
+
+  const whatsappLogs: WhatsappLogRecord[] = [
+    {
+      id: 'wa-seed-1',
+      recipientPhone: '+1 (415) 555-0142',
+      recipientName: 'Maya Lin',
+      message:
+        'Hi Maya Lin, your appointment at Atelier Vance Hair & Color is confirmed. Average queue wait: ~10 mins.',
+      provider: 'whatsapp_outbox',
+      deliveryStatus: 'queued_preview',
+      createdAt: '2026-11-11T16:12:10Z',
+    },
+  ];
 
   return {
     users,
+    passwordHashes,
     professionals,
     bookings,
     reviews,
+    emailLogs,
+    whatsappLogs,
     savedProvidersByCustomer: {
       'user-customer-1': ['pro-elena', 'pro-priya'],
       'user-customer-2': ['pro-david'],
@@ -842,9 +1209,78 @@ const globalForStore = globalThis as typeof globalThis & {
   __reserveStore?: ReserveStore;
 };
 
+function hydrateStore(parsed: ReserveStore): ReserveStore {
+  const seed = createSeedStore();
+  return {
+    ...seed,
+    ...parsed,
+    passwordHashes: parsed.passwordHashes ?? seed.passwordHashes,
+    emailLogs: parsed.emailLogs ?? seed.emailLogs,
+    whatsappLogs: parsed.whatsappLogs ?? seed.whatsappLogs,
+    settings: {
+      ...seed.settings,
+      ...(parsed.settings ?? {}),
+      localAddresses:
+        Array.isArray(parsed.settings?.localAddresses) && parsed.settings.localAddresses.length > 0
+          ? parsed.settings.localAddresses
+          : seed.settings.localAddresses,
+      availablePaymentMethods:
+        Array.isArray(parsed.settings?.availablePaymentMethods) &&
+        parsed.settings.availablePaymentMethods.length > 0
+          ? parsed.settings.availablePaymentMethods
+          : seed.settings.availablePaymentMethods,
+      supportedCurrencies:
+        Array.isArray(parsed.settings?.supportedCurrencies) &&
+        parsed.settings.supportedCurrencies.length > 0
+          ? parsed.settings.supportedCurrencies
+          : seed.settings.supportedCurrencies,
+    },
+    users: (parsed.users ?? seed.users).map((u) => ({
+      ...u,
+      walletBalanceCents: u.walletBalanceCents ?? (u.role === 'customer' ? 5000 : 0),
+      savedPaymentMethods: u.savedPaymentMethods ?? [],
+      walletTransactions: u.walletTransactions ?? [],
+    })),
+    professionals: (parsed.professionals ?? seed.professionals).map((p) => ({
+      ...p,
+      currency: p.currency ?? 'USD',
+      platformFeeCents: p.platformFeeCents ?? 500,
+      maxGalleryImages: p.maxGalleryImages ?? 6,
+      galleryImages: p.galleryImages ?? [p.coverUrl],
+      averageWaitMinutes: p.averageWaitMinutes ?? 10,
+      country: p.country ?? 'United States',
+      state: p.state ?? 'California',
+      district: p.district ?? 'San Francisco',
+      landmark: p.landmark ?? p.neighborhood,
+    })),
+  };
+}
+
+function loadPersistedStore(): ReserveStore | null {
+  try {
+    if (!fs.existsSync(PERSIST_FILE)) return null;
+    const raw = fs.readFileSync(PERSIST_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as ReserveStore;
+    if (Array.isArray(parsed?.users) && Array.isArray(parsed?.professionals)) {
+      return hydrateStore(parsed);
+    }
+  } catch {
+    // Ignore corrupt cache and rebuild from seed
+  }
+  return null;
+}
+
+function saveStoreToDisk(store: ReserveStore): void {
+  try {
+    fs.writeFileSync(PERSIST_FILE, JSON.stringify(store), 'utf8');
+  } catch {
+    // Ignore read-only filesystem errors
+  }
+}
+
 export function getStore(): ReserveStore {
   if (!globalForStore.__reserveStore) {
-    globalForStore.__reserveStore = createSeedStore();
+    globalForStore.__reserveStore = loadPersistedStore() ?? createSeedStore();
   }
   return globalForStore.__reserveStore;
 }
@@ -852,7 +1288,82 @@ export function getStore(): ReserveStore {
 export function bumpStoreVersion(): number {
   const store = getStore();
   store.version += 1;
+  saveStoreToDisk(store);
   return store.version;
+}
+
+export function computeBookingTotals(
+  lineItems: { priceCents: number; quantity: number }[],
+  platformFeeCents: number,
+  taxPercent: number
+) {
+  const subtotalCents = lineItems.reduce(
+    (sum, item) => sum + Math.max(0, item.priceCents) * Math.max(1, item.quantity),
+    0
+  );
+  const taxCents = Math.round((subtotalCents * Math.max(0, taxPercent)) / 100);
+  const feeCents = Math.max(0, platformFeeCents);
+  return {
+    subtotalCents,
+    platformFeeCents: feeCents,
+    taxCents,
+    totalCents: subtotalCents + feeCents + taxCents,
+  };
+}
+
+export function chargeCustomerWallet(
+  userId: string,
+  amountCents: number,
+  description: string
+): { ok: boolean; balanceCents: number; error?: string } {
+  const store = getStore();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, balanceCents: 0, error: 'Account not found.' };
+  if (amountCents <= 0) return { ok: true, balanceCents: user.walletBalanceCents };
+  if (user.walletBalanceCents < amountCents) {
+    return {
+      ok: false,
+      balanceCents: user.walletBalanceCents,
+      error: `Insufficient ReserveMe Wallet balance (${(user.walletBalanceCents / 100).toFixed(2)} available).`,
+    };
+  }
+  user.walletBalanceCents -= amountCents;
+  const tx: WalletTransaction = {
+    id: `wt-${Date.now().toString(36)}`,
+    type: 'debit',
+    amountCents,
+    description,
+    paymentMethodLabel: 'ReserveMe Wallet',
+    createdAt: new Date().toISOString(),
+  };
+  user.walletTransactions.unshift(tx);
+  bumpStoreVersion();
+  void syncUserToSupabase(user);
+  return { ok: true, balanceCents: user.walletBalanceCents };
+}
+
+export function creditCustomerWallet(
+  userId: string,
+  amountCents: number,
+  description: string,
+  paymentMethodLabel?: string
+): { ok: boolean; balanceCents: number; transaction?: WalletTransaction } {
+  const store = getStore();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user || amountCents <= 0) return { ok: false, balanceCents: user?.walletBalanceCents ?? 0 };
+  user.walletBalanceCents += amountCents;
+  const tx: WalletTransaction = {
+    id: `wt-${Date.now().toString(36)}`,
+    type: 'topup',
+    amountCents,
+    description,
+    paymentMethodLabel: paymentMethodLabel || 'Saved Card',
+    createdAt: new Date().toISOString(),
+  };
+  user.walletTransactions.unshift(tx);
+  bumpStoreVersion();
+  void syncUserToSupabase(user);
+  return { ok: true, balanceCents: user.walletBalanceCents, transaction: tx };
 }
 
 export function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -901,7 +1412,11 @@ export function resolveSessionUser(userId?: string | null, role?: UserRole | nul
   return store.users[0];
 }
 
-export function computeAvailableSlots(provider: ProfessionalProfile, date: string, durationMin: number): string[] {
+export function computeAvailableSlots(
+  provider: ProfessionalProfile,
+  date: string,
+  durationMin: number
+): string[] {
   const store = getStore();
   const day = new Date(`${date}T12:00:00`);
   const weekday = Number.isNaN(day.getTime()) ? 1 : day.getDay();
@@ -1017,5 +1532,265 @@ export function updateBookingStatus(
   if (extras?.date) booking.date = extras.date;
   if (extras?.time) booking.time = extras.time;
   bumpStoreVersion();
+  void syncBookingToSupabase(booking);
   return booking;
+}
+
+export function appendEmailLog(record: EmailLogRecord): void {
+  const store = getStore();
+  store.emailLogs.unshift(record);
+  if (store.emailLogs.length > 200) {
+    store.emailLogs.length = 200;
+  }
+  bumpStoreVersion();
+}
+
+export function appendWhatsappLog(record: WhatsappLogRecord): void {
+  const store = getStore();
+  store.whatsappLogs.unshift(record);
+  if (store.whatsappLogs.length > 200) {
+    store.whatsappLogs.length = 200;
+  }
+  bumpStoreVersion();
+}
+
+export function setUserPassword(userId: string, plainPassword: string): void {
+  const store = getStore();
+  store.passwordHashes[userId] = hashPassword(plainPassword);
+  bumpStoreVersion();
+}
+
+export function verifyUserPassword(userId: string, plainPassword: string): boolean {
+  const store = getStore();
+  const hash = store.passwordHashes[userId];
+  if (!hash) return false;
+  return verifyPassword(plainPassword, hash);
+}
+
+export function ensureProfessionalProfileForUser(
+  user: UserAccount,
+  overrides?: {
+    businessName?: string;
+    category?: string;
+    neighborhood?: string;
+    tagline?: string;
+    verified?: boolean;
+    currency?: string;
+    platformFeeCents?: number;
+    paymentMethods?: string[];
+    country?: string;
+    state?: string;
+    district?: string;
+    landmark?: string;
+  }
+): ProfessionalProfile {
+  const store = getStore();
+  const existing = store.professionals.find((p) => p.userId === user.id);
+  if (existing) {
+    if (overrides?.verified !== undefined) existing.verified = overrides.verified;
+    if (overrides?.businessName) existing.businessName = overrides.businessName;
+    if (overrides?.category) existing.category = overrides.category;
+    if (overrides?.currency) existing.currency = overrides.currency;
+    if (typeof overrides?.platformFeeCents === 'number') {
+      existing.platformFeeCents = overrides.platformFeeCents;
+    }
+    if (Array.isArray(overrides?.paymentMethods) && overrides.paymentMethods.length > 0) {
+      existing.paymentMethods = overrides.paymentMethods;
+    }
+    if (overrides?.country) existing.country = overrides.country;
+    if (overrides?.state) existing.state = overrides.state;
+    if (overrides?.district) existing.district = overrides.district;
+    if (overrides?.landmark) existing.landmark = overrides.landmark;
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(existing);
+    return existing;
+  }
+
+  const proId = `pro-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  const category = overrides?.category || store.settings.categories[0] || 'Beauty & Grooming';
+  const businessName = overrides?.businessName?.trim() || `${user.name} Studio`;
+  const created: ProfessionalProfile = {
+    id: proId,
+    userId: user.id,
+    name: user.name,
+    businessName,
+    tagline: overrides?.tagline?.trim() || 'Admin-verified specialist studio accepting online bookings',
+    category,
+    description: `${businessName} is led by ${user.name} and available for instant online appointments.`,
+    avatarUrl: user.avatarUrl || '/images/pro_avatar_elena.jpg',
+    coverUrl: '/images/hero_reserve_studio.jpg',
+    galleryImages: ['/images/hero_reserve_studio.jpg'],
+    maxGalleryImages: store.settings.maxGalleryImagesPerPro || 6,
+    phone: user.phone || '+1 (415) 555-0199',
+    email: user.email,
+    website: '',
+    address: user.address ? `${user.address}, ${user.city}` : '500 Market St, San Francisco, CA',
+    city: overrides?.district || 'San Francisco',
+    neighborhood: overrides?.landmark || overrides?.neighborhood?.trim() || 'Downtown',
+    country: overrides?.country || 'United States',
+    state: overrides?.state || 'California',
+    district: overrides?.district || 'San Francisco',
+    landmark: overrides?.landmark || overrides?.neighborhood?.trim() || 'SoMa / Civic Center',
+    latitude: 37.784 + (Math.random() - 0.5) * 0.025,
+    longitude: -122.415 + (Math.random() - 0.5) * 0.025,
+    verified: overrides?.verified ?? true,
+    bookingEnabled: true,
+    establishedYear: 2026,
+    staffCount: 1,
+    averageRating: 5.0,
+    reviewCount: 0,
+    startingPriceCents: 9000,
+    averageWaitMinutes: 10,
+    nextAvailableLabel: 'Tomorrow, 10:00 AM',
+    currency: overrides?.currency || store.settings.defaultCurrency || 'USD',
+    platformFeeCents: overrides?.platformFeeCents ?? store.settings.defaultPlatformFeeCents ?? 500,
+    paymentMethods: overrides?.paymentMethods?.length ? overrides.paymentMethods : ['card', 'wallet', 'cash'],
+    weeklyHours: DEFAULT_HOURS.map((slot) => ({ ...slot })),
+    services: [
+      {
+        id: `srv-${Date.now().toString(36)}`,
+        providerId: proId,
+        name: 'Initial Consultation & Session',
+        description: '60-minute tailored specialist consultation and treatment.',
+        category,
+        durationMin: 60,
+        priceCents: 9000,
+        active: true,
+      },
+    ],
+  };
+
+  store.professionals.push(created);
+  bumpStoreVersion();
+  void syncProfessionalToSupabase(created);
+  return created;
+}
+
+export async function syncUserToSupabase(user: UserAccount): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const store = getStore();
+  try {
+    await supabase.from('profiles').upsert({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+      auth_provider: user.authProvider ?? 'password',
+      password_hash: store.passwordHashes[user.id] ?? null,
+      avatar_url: user.avatarUrl,
+      address: user.address,
+      city: user.city,
+      suspended: user.suspended,
+      wallet_balance_cents: user.walletBalanceCents,
+      saved_payment_methods: user.savedPaymentMethods,
+      wallet_transactions: user.walletTransactions,
+      created_at: user.createdAt,
+      last_active_at: user.lastActiveAt,
+    });
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+export async function syncProfessionalToSupabase(pro: ProfessionalProfile): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  try {
+    await supabase.from('professionals').upsert({
+      id: pro.id,
+      user_id: pro.userId,
+      name: pro.name,
+      business_name: pro.businessName,
+      tagline: pro.tagline,
+      category: pro.category,
+      description: pro.description,
+      avatar_url: pro.avatarUrl,
+      cover_url: pro.coverUrl,
+      gallery_images: pro.galleryImages,
+      max_gallery_images: pro.maxGalleryImages,
+      phone: pro.phone,
+      email: pro.email,
+      website: pro.website,
+      address: pro.address,
+      city: pro.city,
+      neighborhood: pro.neighborhood,
+      country: pro.country,
+      state: pro.state,
+      district: pro.district,
+      landmark: pro.landmark,
+      latitude: pro.latitude,
+      longitude: pro.longitude,
+      verified: pro.verified,
+      booking_enabled: pro.bookingEnabled,
+      established_year: pro.establishedYear,
+      staff_count: pro.staffCount,
+      average_rating: pro.averageRating,
+      review_count: pro.reviewCount,
+      starting_price_cents: pro.startingPriceCents,
+      average_wait_minutes: pro.averageWaitMinutes,
+      next_available_label: pro.nextAvailableLabel,
+      currency: pro.currency,
+      platform_fee_cents: pro.platformFeeCents,
+      payment_methods: pro.paymentMethods,
+      weekly_hours: pro.weeklyHours,
+    });
+    if (pro.services.length > 0) {
+      await supabase.from('services').upsert(
+        pro.services.map((s) => ({
+          id: s.id,
+          provider_id: pro.id,
+          name: s.name,
+          description: s.description,
+          category: s.category,
+          duration_min: s.durationMin,
+          price_cents: s.priceCents,
+          active: s.active,
+        }))
+      );
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+}
+
+export async function syncBookingToSupabase(booking: BookingRecord): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  try {
+    await supabase.from('bookings').upsert({
+      id: booking.id,
+      provider_id: booking.providerId,
+      provider_name: booking.providerName,
+      provider_business_name: booking.providerBusinessName,
+      provider_avatar_url: booking.providerAvatarUrl,
+      provider_address: booking.providerAddress,
+      service_id: booking.serviceId,
+      service_name: booking.serviceName,
+      service_category: booking.serviceCategory,
+      duration_min: booking.durationMin,
+      line_items: booking.lineItems,
+      subtotal_cents: booking.subtotalCents,
+      platform_fee_cents: booking.platformFeeCents,
+      tax_cents: booking.taxCents,
+      currency: booking.currency,
+      customer_id: booking.customerId,
+      customer_name: booking.customerName,
+      customer_email: booking.customerEmail,
+      customer_phone: booking.customerPhone,
+      date: booking.date,
+      time: booking.time,
+      status: booking.status,
+      payment_status: booking.paymentStatus,
+      payment_method: booking.paymentMethod,
+      price_cents: booking.priceCents,
+      queue_minutes: booking.queueMinutes,
+      queue_order: booking.queueOrder,
+      notes: booking.notes,
+      created_at: booking.createdAt,
+    });
+  } catch {
+    // Non-fatal fallback
+  }
 }

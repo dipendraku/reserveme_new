@@ -18,7 +18,7 @@ import { useAppSession } from '@/components/app-providers';
 import { FindProMap } from '@/components/find-pro-map';
 import { fastFetch } from '@/lib/api-client';
 import { formatMoney } from '@/lib/format';
-import type { ProfessionalProfile } from '@/lib/types';
+import type { LocalAddressEntry, ProfessionalProfile } from '@/lib/types';
 
 function FindProContent() {
   const searchParams = useSearchParams();
@@ -31,11 +31,16 @@ function FindProContent() {
   const [query, setQuery] = useState(initialQ);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQ);
   const [category, setCategory] = useState(initialCategory);
+  const [countryFilter, setCountryFilter] = useState('all');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [districtFilter, setDistrictFilter] = useState('all');
+  const [landmarkFilter, setLandmarkFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'rating' | 'distance' | 'price_asc'>('rating');
   const [viewMode, setViewMode] = useState<'split' | 'list'>('split');
 
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [localAddresses, setLocalAddresses] = useState<LocalAddressEntry[]>([]);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(initialFocus);
@@ -51,17 +56,63 @@ function FindProContent() {
     return () => clearTimeout(timer);
   }, [query]);
 
+  // Cascading local address options
+  const countryOptions = useMemo(
+    () => Array.from(new Set(localAddresses.map((a) => a.country))).sort(),
+    [localAddresses]
+  );
+
+  const stateOptions = useMemo(() => {
+    const scoped =
+      countryFilter === 'all'
+        ? localAddresses
+        : localAddresses.filter((a) => a.country === countryFilter);
+    return Array.from(new Set(scoped.map((a) => a.state))).sort();
+  }, [localAddresses, countryFilter]);
+
+  const districtOptions = useMemo(() => {
+    const scoped = localAddresses.filter(
+      (a) =>
+        (countryFilter === 'all' || a.country === countryFilter) &&
+        (stateFilter === 'all' || a.state === stateFilter)
+    );
+    return Array.from(new Set(scoped.map((a) => a.district))).sort();
+  }, [localAddresses, countryFilter, stateFilter]);
+
+  const landmarkOptions = useMemo(() => {
+    const scoped = localAddresses.filter(
+      (a) =>
+        (countryFilter === 'all' || a.country === countryFilter) &&
+        (stateFilter === 'all' || a.state === stateFilter) &&
+        (districtFilter === 'all' || a.district === districtFilter)
+    );
+    return Array.from(new Set(scoped.map((a) => a.landmark))).sort();
+  }, [localAddresses, countryFilter, stateFilter, districtFilter]);
+
   const requestUrl = useMemo(() => {
     const params = new URLSearchParams();
     if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
     if (category && category !== 'all') params.set('category', category);
+    if (countryFilter !== 'all') params.set('country', countryFilter);
+    if (stateFilter !== 'all') params.set('state', stateFilter);
+    if (districtFilter !== 'all') params.set('district', districtFilter);
+    if (landmarkFilter !== 'all') params.set('landmark', landmarkFilter);
     params.set('sort', sortBy);
     if (userLocation) {
       params.set('lat', String(userLocation.lat));
       params.set('lng', String(userLocation.lng));
     }
     return `/api/professionals?${params.toString()}`;
-  }, [debouncedQuery, category, sortBy, userLocation]);
+  }, [
+    debouncedQuery,
+    category,
+    countryFilter,
+    stateFilter,
+    districtFilter,
+    landmarkFilter,
+    sortBy,
+    userLocation,
+  ]);
 
   const isLoading = loadedUrl !== requestUrl;
 
@@ -73,11 +124,13 @@ function FindProContent() {
     fastFetch<{
       professionals: ProfessionalProfile[];
       categories: string[];
+      localAddresses?: LocalAddressEntry[];
     }>(requestUrl, { signal: controller.signal })
       .then(({ data }) => {
         setError(null);
         setProfessionals(data.professionals ?? []);
         if (Array.isArray(data.categories)) setCategories(data.categories);
+        if (Array.isArray(data.localAddresses)) setLocalAddresses(data.localAddresses);
         setLoadedUrl(requestUrl);
       })
       .catch((err) => {
@@ -128,7 +181,7 @@ function FindProContent() {
               Find a verified professional near you
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Click any portrait pin on the map or select a studio from the directory to view services and book.
+              Tap any profile icon on the map to check live green/red availability, wait times, services &amp; instant booking.
             </p>
           </div>
 
@@ -184,7 +237,7 @@ function FindProContent() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search service, name, or neighborhood..."
+              placeholder="Search service, specialist, or landmark..."
               aria-label="Filter professionals"
               className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm text-[#0A1628] placeholder:text-slate-400 focus:border-[#0E63B0] focus:outline-none"
             />
@@ -232,6 +285,76 @@ function FindProContent() {
           </div>
         </div>
 
+        {/* Cascading Local Address Filter Row */}
+        {localAddresses.length > 0 && (
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <select
+              aria-label="Filter by Country"
+              value={countryFilter}
+              onChange={(e) => {
+                setCountryFilter(e.target.value);
+                setStateFilter('all');
+                setDistrictFilter('all');
+                setLandmarkFilter('all');
+              }}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#0A1628]"
+            >
+              <option value="all">All Countries</option>
+              {countryOptions.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by State"
+              value={stateFilter}
+              onChange={(e) => {
+                setStateFilter(e.target.value);
+                setDistrictFilter('all');
+                setLandmarkFilter('all');
+              }}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#0A1628]"
+            >
+              <option value="all">All States</option>
+              {stateOptions.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by District"
+              value={districtFilter}
+              onChange={(e) => {
+                setDistrictFilter(e.target.value);
+                setLandmarkFilter('all');
+              }}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#0A1628]"
+            >
+              <option value="all">All Districts / Cities</option>
+              {districtOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by Landmark"
+              value={landmarkFilter}
+              onChange={(e) => setLandmarkFilter(e.target.value)}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#0A1628]"
+            >
+              <option value="all">All Landmarks</option>
+              {landmarkOptions.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {/* Main Split Layout */}
         {error && (
           <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -265,13 +388,17 @@ function FindProContent() {
                   No specialists match your current filters
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Try clearing your search query or switching to All categories.
+                  Try clearing your search query, region filter, or switching to All categories.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setQuery('');
                     setCategory('all');
+                    setCountryFilter('all');
+                    setStateFilter('all');
+                    setDistrictFilter('all');
+                    setLandmarkFilter('all');
                     setVerifiedOnly(false);
                   }}
                   className="mt-4 inline-flex h-9 items-center rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white"
@@ -303,19 +430,27 @@ function FindProContent() {
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
-                      <img
-                        src={pro.avatarUrl}
-                        alt={pro.name}
-                        referrerPolicy="no-referrer"
-                        className="size-13 shrink-0 rounded-xl object-cover border border-slate-200"
-                      />
+                      <div className="relative shrink-0">
+                        <img
+                          src={pro.avatarUrl}
+                          alt={pro.name}
+                          referrerPolicy="no-referrer"
+                          className="size-13 rounded-xl object-cover border border-slate-200"
+                        />
+                        <span
+                          title={pro.bookingEnabled ? 'Available Now' : 'Currently Not Accepting'}
+                          className={`absolute -right-1 -bottom-1 size-3.5 rounded-full border-2 border-white ${
+                            pro.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                          }`}
+                        />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <h2 className="truncate text-sm font-semibold text-[#0A1628]">
                             {pro.businessName}
                           </h2>
                           <span className="shrink-0 font-mono text-xs font-semibold text-[#0E63B0] tabular-nums">
-                            {formatMoney(pro.startingPriceCents)}+
+                            {formatMoney(pro.startingPriceCents, pro.currency || 'USD')}+
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-slate-500">
@@ -330,7 +465,7 @@ function FindProContent() {
                             <span>({pro.reviewCount})</span>
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{pro.neighborhood}</span>
+                          <span>{pro.landmark || pro.neighborhood}</span>
                           {typeof pro.distanceMiles === 'number' && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -342,9 +477,20 @@ function FindProContent() {
                     </div>
 
                     <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-                      <span className="inline-flex items-center gap-1 text-xs text-slate-600">
-                        <Clock className="size-3.5 text-[#0D9488]" />
-                        {pro.nextAvailableLabel}
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                          pro.bookingEnabled ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        <span
+                          className={`size-2 rounded-full ${
+                            pro.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                          }`}
+                        />
+                        <Clock className="size-3.5" />
+                        {pro.bookingEnabled
+                          ? `~${pro.averageWaitMinutes || 10}m wait · ${pro.nextAvailableLabel}`
+                          : 'Bookings Paused'}
                       </span>
                       <div className="flex items-center gap-2">
                         <Link
@@ -354,14 +500,16 @@ function FindProContent() {
                         >
                           Profile
                         </Link>
-                        <Link
-                          href={`/book?provider=${pro.id}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
-                        >
-                          <Calendar className="size-3" />
-                          <span>Book</span>
-                        </Link>
+                        {pro.bookingEnabled && (
+                          <Link
+                            href={`/book?provider=${pro.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                          >
+                            <Calendar className="size-3" />
+                            <span>Book</span>
+                          </Link>
+                        )}
                       </div>
                     </div>
                   </div>

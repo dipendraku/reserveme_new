@@ -603,10 +603,10 @@ export function HomeShowcase({
                 Explore Professionals Map
               </Link>
               <Link
-                href="/signup?type=professional"
+                href="/login"
                 className="inline-flex h-11 items-center justify-center rounded-xl border border-white/20 bg-white/5 px-5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-white/10"
               >
-                Register Studio
+                Studio Portal Sign In
               </Link>
             </div>
           </div>

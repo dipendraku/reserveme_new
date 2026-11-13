@@ -7,6 +7,10 @@ export async function GET(request: Request) {
 
   const q = (searchParams.get('q') ?? '').trim().toLowerCase();
   const category = (searchParams.get('category') ?? 'all').trim();
+  const country = (searchParams.get('country') ?? '').trim();
+  const state = (searchParams.get('state') ?? '').trim();
+  const district = (searchParams.get('district') ?? '').trim();
+  const landmark = (searchParams.get('landmark') ?? '').trim();
   const sort = searchParams.get('sort') ?? 'rating';
   const onlyBookable = searchParams.get('bookable') === 'true';
   const latParam = searchParams.get('lat');
@@ -18,7 +22,7 @@ export async function GET(request: Request) {
   const maxRadius = radiusParam ? Number(radiusParam) : null;
 
   const store = getStore();
-  const etag = `W/"pros-v${store.version}-${q}-${category}-${sort}-${onlyBookable}-${maxRadius ?? 'all'}"`;
+  const etag = `W/"pros-v${store.version}-${q}-${category}-${country}-${state}-${district}-${landmark}-${sort}-${onlyBookable}-${maxRadius ?? 'all'}"`;
 
   if (request.headers.get('if-none-match') === etag) {
     return new NextResponse(null, { status: 304, headers: { ETag: etag } });
@@ -42,6 +46,23 @@ export async function GET(request: Request) {
     items = items.filter((p) => p.category.toLowerCase() === category.toLowerCase());
   }
 
+  if (country && country !== 'all') {
+    items = items.filter((p) => (p.country || '').toLowerCase() === country.toLowerCase());
+  }
+  if (state && state !== 'all') {
+    items = items.filter((p) => (p.state || '').toLowerCase() === state.toLowerCase());
+  }
+  if (district && district !== 'all') {
+    items = items.filter((p) => (p.district || '').toLowerCase() === district.toLowerCase());
+  }
+  if (landmark && landmark !== 'all') {
+    items = items.filter(
+      (p) =>
+        (p.landmark || '').toLowerCase() === landmark.toLowerCase() ||
+        (p.neighborhood || '').toLowerCase() === landmark.toLowerCase()
+    );
+  }
+
   if (q) {
     items = items.filter((p) => {
       const haystack = [
@@ -49,6 +70,10 @@ export async function GET(request: Request) {
         p.businessName,
         p.category,
         p.neighborhood,
+        p.country,
+        p.state,
+        p.district,
+        p.landmark,
         p.address,
         p.tagline,
         ...p.services.map((s) => `${s.name} ${s.description}`),
@@ -85,6 +110,8 @@ export async function GET(request: Request) {
     {
       professionals: items,
       categories: store.settings.categories,
+      localAddresses: store.settings.localAddresses,
+      defaultCurrency: store.settings.defaultCurrency,
       total: items.length,
       meta: {
         queryMs: elapsedMs,

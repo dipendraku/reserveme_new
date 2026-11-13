@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
+import { BrandLogo } from '@/components/brand-logo';
 import type { UserRole } from '@/lib/types';
 
 export interface WorkspaceNavItem {
@@ -60,10 +61,13 @@ export function WorkspaceShell({
     <div className="flex h-full flex-col justify-between p-4">
       <div>
         <div className="border-b border-slate-200 pb-4">
-          <p className="text-xs font-semibold tracking-wider text-[#0E63B0] uppercase">
-            {roleTitle}
-          </p>
-          <p className="mt-1 truncate text-base font-semibold text-[#0A1628]">{userName}</p>
+          <div className="flex items-center gap-2">
+            <BrandLogo size={24} />
+            <p className="text-xs font-semibold tracking-wider text-[#0E63B0] uppercase">
+              {roleTitle}
+            </p>
+          </div>
+          <p className="mt-2 truncate text-base font-semibold text-[#0A1628]">{userName}</p>
           <p className="truncate text-xs text-slate-500">{userSubtitle}</p>
         </div>
 

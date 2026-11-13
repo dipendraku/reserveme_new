@@ -38,6 +38,11 @@ export async function GET(
       date,
       selectedServiceId: selectedService?.id ?? null,
       availableSlots,
+      pricingConfig: {
+        taxPercent: store.settings.taxPercent,
+        defaultPlatformFeeCents: store.settings.defaultPlatformFeeCents,
+        defaultCurrency: store.settings.defaultCurrency,
+      },
     },
     {
       headers: {

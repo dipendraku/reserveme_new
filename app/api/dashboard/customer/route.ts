@@ -1,20 +1,25 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { sendTransactionalEmail } from '@/lib/email.server';
+import { getSupabaseAdmin } from '@/lib/supabase.server';
 import {
   bumpStoreVersion,
+  creditCustomerWallet,
   getStore,
   recomputeProviderRatings,
   resolveSessionUser,
+  setUserPassword,
+  syncUserToSupabase,
   updateBookingStatus,
+  verifyUserPassword,
 } from '@/lib/store.server';
-import type { ReviewRecord, UserRole } from '@/lib/types';
+import type { ReviewRecord, SavedPaymentMethod, UserRole } from '@/lib/types';
 
 async function getActiveCustomer() {
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
   const roleCookie = cookieStore.get('reserveme_role')?.value as UserRole | undefined;
   const user = resolveSessionUser(uid, roleCookie === 'customer' ? 'customer' : 'customer');
-  // If user is customer, use their id; otherwise show primary customer workspace when previewing Customer Dashboard
   return user.role === 'customer' ? user : resolveSessionUser(null, 'customer');
 }
 
@@ -50,11 +55,15 @@ export async function GET() {
   return NextResponse.json(
     {
       user,
+      walletBalanceCents: user.walletBalanceCents ?? 0,
+      savedPaymentMethods: user.savedPaymentMethods ?? [],
+      walletTransactions: user.walletTransactions ?? [],
       metrics: {
         upcomingCount,
         completedCount,
         pendingReviewCount: pendingReviewBookings.length,
         totalSpentCents,
+        walletBalanceCents: user.walletBalanceCents ?? 0,
       },
       bookings,
       savedProfessionals,
@@ -70,7 +79,17 @@ export async function POST(request: Request) {
   const store = getStore();
   const user = await getActiveCustomer();
   const body = (await request.json().catch(() => ({}))) as {
-    action?: 'cancel_booking' | 'reschedule_booking' | 'toggle_saved' | 'submit_review' | 'update_profile';
+    action?:
+      | 'cancel_booking'
+      | 'reschedule_booking'
+      | 'toggle_saved'
+      | 'submit_review'
+      | 'update_profile'
+      | 'change_password'
+      | 'add_payment_method'
+      | 'remove_payment_method'
+      | 'set_default_payment_method'
+      | 'topup_wallet';
     bookingId?: string;
     date?: string;
     time?: string;
@@ -81,12 +100,31 @@ export async function POST(request: Request) {
     phone?: string;
     address?: string;
     city?: string;
+    currentPassword?: string;
+    newPassword?: string;
+    paymentType?: SavedPaymentMethod['type'];
+    label?: string;
+    last4?: string;
+    expiry?: string;
+    makeDefault?: boolean;
+    paymentMethodId?: string;
+    amountCents?: number;
+    paymentMethodLabel?: string;
   };
 
   if (body.action === 'cancel_booking' && body.bookingId) {
     const updated = updateBookingStatus(body.bookingId, 'cancelled');
     if (!updated) return NextResponse.json({ error: 'Booking not found.' }, { status: 404 });
-    return NextResponse.json({ booking: updated, message: 'Booking cancelled.' });
+    if (store.settings.emailRemindersEnabled) {
+      await sendTransactionalEmail({
+        to: updated.customerEmail,
+        recipientName: updated.customerName,
+        subject: `Appointment Cancelled: ${updated.serviceName}`,
+        template: 'booking_cancelled',
+        text: `Hi ${updated.customerName},\n\nYour ${updated.serviceName} appointment at ${updated.providerBusinessName} on ${updated.date} at ${updated.time} has been cancelled.`,
+      });
+    }
+    return NextResponse.json({ booking: updated, message: 'Booking cancelled & email sent.' });
   }
 
   if (body.action === 'reschedule_booking' && body.bookingId && body.date && body.time) {
@@ -95,7 +133,16 @@ export async function POST(request: Request) {
       time: body.time,
     });
     if (!updated) return NextResponse.json({ error: 'Booking not found.' }, { status: 404 });
-    return NextResponse.json({ booking: updated, message: 'Appointment rescheduled.' });
+    if (store.settings.emailRemindersEnabled) {
+      await sendTransactionalEmail({
+        to: updated.customerEmail,
+        recipientName: updated.customerName,
+        subject: `Appointment Rescheduled: ${updated.serviceName}`,
+        template: 'booking_updated',
+        text: `Hi ${updated.customerName},\n\nYour ${updated.serviceName} appointment at ${updated.providerBusinessName} has been moved to ${updated.date} at ${updated.time}.`,
+      });
+    }
+    return NextResponse.json({ booking: updated, message: 'Appointment rescheduled & email sent.' });
   }
 
   if (body.action === 'toggle_saved' && body.providerId) {
@@ -140,7 +187,136 @@ export async function POST(request: Request) {
     if (body.address?.trim()) user.address = body.address.trim();
     if (body.city?.trim()) user.city = body.city.trim();
     bumpStoreVersion();
+    void syncUserToSupabase(user);
     return NextResponse.json({ user, message: 'Profile updated.' });
+  }
+
+  if (body.action === 'change_password') {
+    const currentPassword = body.currentPassword ?? '';
+    const newPassword = (body.newPassword ?? '').trim();
+    if (newPassword.length < 6) {
+      return NextResponse.json(
+        { error: 'New password must be at least 6 characters.' },
+        { status: 400 }
+      );
+    }
+    const hasHash = Boolean(store.passwordHashes[user.id]);
+    if (hasHash && !verifyUserPassword(user.id, currentPassword)) {
+      return NextResponse.json(
+        { error: 'Current password is incorrect.' },
+        { status: 401 }
+      );
+    }
+    setUserPassword(user.id, newPassword);
+    const supabaseAdmin = getSupabaseAdmin();
+    if (supabaseAdmin) {
+      await supabaseAdmin.auth.admin
+        .listUsers()
+        .then(({ data }) => {
+          const match = data?.users?.find((u) => u.email?.toLowerCase() === user.email.toLowerCase());
+          if (match) {
+            return supabaseAdmin.auth.admin.updateUserById(match.id, { password: newPassword });
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
+    }
+    void syncUserToSupabase(user);
+    return NextResponse.json({ message: 'Password updated successfully.' });
+  }
+
+  if (body.action === 'add_payment_method') {
+    const label = (body.label ?? '').trim();
+    const type = body.paymentType || 'card';
+    if (!label) {
+      return NextResponse.json({ error: 'Payment method label is required.' }, { status: 400 });
+    }
+    const makeDefault = Boolean(body.makeDefault) || user.savedPaymentMethods.length === 0;
+    if (makeDefault) {
+      user.savedPaymentMethods.forEach((pm) => {
+        pm.isDefault = false;
+      });
+    }
+    const method: SavedPaymentMethod = {
+      id: `pm-${Date.now().toString(36)}`,
+      type,
+      label,
+      last4: body.last4?.trim() || undefined,
+      expiry: body.expiry?.trim() || undefined,
+      isDefault: makeDefault,
+    };
+    user.savedPaymentMethods.unshift(method);
+    bumpStoreVersion();
+    void syncUserToSupabase(user);
+    return NextResponse.json({
+      savedPaymentMethods: user.savedPaymentMethods,
+      message: 'Payment method saved.',
+    });
+  }
+
+  if (body.action === 'remove_payment_method' && body.paymentMethodId) {
+    user.savedPaymentMethods = user.savedPaymentMethods.filter(
+      (pm) => pm.id !== body.paymentMethodId
+    );
+    if (
+      user.savedPaymentMethods.length > 0 &&
+      !user.savedPaymentMethods.some((pm) => pm.isDefault)
+    ) {
+      user.savedPaymentMethods[0].isDefault = true;
+    }
+    bumpStoreVersion();
+    void syncUserToSupabase(user);
+    return NextResponse.json({
+      savedPaymentMethods: user.savedPaymentMethods,
+      message: 'Payment method removed.',
+    });
+  }
+
+  if (body.action === 'set_default_payment_method' && body.paymentMethodId) {
+    user.savedPaymentMethods.forEach((pm) => {
+      pm.isDefault = pm.id === body.paymentMethodId;
+    });
+    bumpStoreVersion();
+    void syncUserToSupabase(user);
+    return NextResponse.json({
+      savedPaymentMethods: user.savedPaymentMethods,
+      message: 'Default payment method updated.',
+    });
+  }
+
+  if (body.action === 'topup_wallet') {
+    const amountCents = Math.round(Number(body.amountCents ?? 0));
+    if (!Number.isFinite(amountCents) || amountCents < 100) {
+      return NextResponse.json(
+        { error: 'Please enter a valid top-up amount (minimum $1.00).' },
+        { status: 400 }
+      );
+    }
+    const defaultPm = user.savedPaymentMethods.find((pm) => pm.isDefault);
+    const pmLabel = body.paymentMethodLabel || defaultPm?.label || 'Saved Card';
+    const res = creditCustomerWallet(
+      user.id,
+      amountCents,
+      'ReserveMe Wallet Top-Up',
+      pmLabel
+    );
+    if (!res.ok) {
+      return NextResponse.json({ error: 'Unable to credit wallet.' }, { status: 400 });
+    }
+    if (store.settings.emailRemindersEnabled) {
+      await sendTransactionalEmail({
+        to: user.email,
+        recipientName: user.name,
+        subject: `ReserveMe Wallet Loaded: +$${(amountCents / 100).toFixed(2)}`,
+        template: 'booking_updated',
+        text: `Hi ${user.name},\n\n$${(amountCents / 100).toFixed(2)} was added to your ReserveMe Wallet via ${pmLabel}. Your updated wallet balance is $${(res.balanceCents / 100).toFixed(2)}.`,
+      });
+    }
+    return NextResponse.json({
+      walletBalanceCents: res.balanceCents,
+      walletTransactions: user.walletTransactions,
+      message: `Added $${(amountCents / 100).toFixed(2)} to your ReserveMe Wallet.`,
+    });
   }
 
   return NextResponse.json({ error: 'Unsupported action.' }, { status: 400 });

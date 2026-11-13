@@ -3,11 +3,32 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { CalendarDays, CheckCircle2, Clock, MapPin } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Clock, MapPin, Wallet } from 'lucide-react';
 import { fastFetch, mutateApi } from '@/lib/api-client';
 import { formatDateLabel, formatDuration, formatMoney, formatTime12h } from '@/lib/format';
 import { useAppSession } from '@/components/app-providers';
 import type { BookingRecord, ProfessionalProfile } from '@/lib/types';
+
+function paymentLabel(method: string): string {
+  switch (method) {
+    case 'card':
+      return 'Credit / Debit Card';
+    case 'wallet':
+      return 'ReserveMe Wallet';
+    case 'apple_pay':
+      return 'Apple Pay';
+    case 'cash':
+      return 'Pay at Studio (Cash)';
+    case 'upi':
+      return 'UPI Instant Pay';
+    case 'hsa':
+      return 'HSA / FSA Card';
+    case 'invoice':
+      return 'Corporate Invoice';
+    default:
+      return method.replace('_', ' ');
+  }
+}
 
 function BookContent() {
   const searchParams = useSearchParams();
@@ -22,7 +43,8 @@ function BookContent() {
   const [date, setDate] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
   const [selectedTime, setSelectedTime] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('card');
+  const [paymentMethodDraft, setPaymentMethodDraft] = useState<string | null>(null);
+  const [taxPercent, setTaxPercent] = useState(8.5);
   const [customerNameDraft, setCustomerNameDraft] = useState<string | null>(null);
   const [customerEmailDraft, setCustomerEmailDraft] = useState<string | null>(null);
   const [customerPhoneDraft, setCustomerPhoneDraft] = useState<string | null>(null);
@@ -52,6 +74,19 @@ function BookContent() {
     [providers, selectedProviderId]
   );
 
+  const allowedPaymentMethods = useMemo(
+    () =>
+      currentProvider?.paymentMethods?.length
+        ? currentProvider.paymentMethods
+        : ['card', 'wallet', 'cash'],
+    [currentProvider]
+  );
+
+  const paymentMethod =
+    paymentMethodDraft && allowedPaymentMethods.includes(paymentMethodDraft)
+      ? paymentMethodDraft
+      : allowedPaymentMethods[0] ?? 'card';
+
   const effectiveServiceId = useMemo(() => {
     if (!currentProvider) return selectedServiceId;
     return currentProvider.services.some((s) => s.id === selectedServiceId)
@@ -62,7 +97,10 @@ function BookContent() {
   useEffect(() => {
     if (!selectedProviderId || !effectiveServiceId || !date) return;
     let active = true;
-    fastFetch<{ availableSlots: string[] }>(
+    fastFetch<{
+      availableSlots: string[];
+      pricingConfig?: { taxPercent: number };
+    }>(
       `/api/professionals/${encodeURIComponent(selectedProviderId)}?date=${encodeURIComponent(date)}&serviceId=${encodeURIComponent(effectiveServiceId)}`,
       { forceRefresh: true }
     )
@@ -71,6 +109,9 @@ function BookContent() {
         const slots = data.availableSlots ?? [];
         setAvailableSlots(slots);
         setSelectedTime((prev) => (slots.includes(prev) ? prev : slots[0] ?? ''));
+        if (typeof data.pricingConfig?.taxPercent === 'number') {
+          setTaxPercent(data.pricingConfig.taxPercent);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -82,6 +123,18 @@ function BookContent() {
     () => currentProvider?.services.find((s) => s.id === effectiveServiceId) ?? null,
     [currentProvider, effectiveServiceId]
   );
+
+  const billingPreview = useMemo(() => {
+    const subtotalCents = currentService?.priceCents ?? 0;
+    const platformFeeCents = currentProvider?.platformFeeCents ?? 500;
+    const taxCents = Math.round((subtotalCents * taxPercent) / 100);
+    return {
+      subtotalCents,
+      platformFeeCents,
+      taxCents,
+      totalCents: subtotalCents + platformFeeCents + taxCents,
+    };
+  }, [currentService, currentProvider, taxPercent]);
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,7 +159,7 @@ function BookContent() {
           paymentMethod,
           notes,
         },
-        ['/api/dashboard/customer', '/api/dashboard/professional', '/api/dashboard/admin']
+        ['/api/dashboard/customer', '/api/dashboard/professional', '/api/dashboard/admin', '/api/auth/session']
       );
       setConfirmedBooking(res.booking);
     } catch (err) {
@@ -117,6 +170,7 @@ function BookContent() {
   };
 
   if (confirmedBooking) {
+    const currency = confirmedBooking.currency || 'USD';
     return (
       <div className="mx-auto max-w-xl px-4 py-14">
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
@@ -129,13 +183,16 @@ function BookContent() {
           <p className="mt-2 text-sm text-slate-600">
             {confirmedBooking.serviceName} at {confirmedBooking.providerBusinessName}
           </p>
-          <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm tabular-nums">
+          <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50 p-4 text-sm tabular-nums space-y-1">
             <p className="font-semibold text-[#0A1628]">
               {formatDateLabel(confirmedBooking.date)} at {formatTime12h(confirmedBooking.time)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">{confirmedBooking.providerAddress}</p>
-            <p className="mt-2 font-mono text-sm font-semibold text-[#0E63B0]">
-              {formatMoney(confirmedBooking.priceCents)} · {confirmedBooking.paymentStatus}
+            <p className="text-xs text-slate-500">
+              Queue #{confirmedBooking.queueOrder} · Avg wait ~{confirmedBooking.queueMinutes} min
+            </p>
+            <p className="text-xs text-slate-500">{confirmedBooking.providerAddress}</p>
+            <p className="pt-2 font-mono text-sm font-semibold text-[#0E63B0]">
+              Total {formatMoney(confirmedBooking.priceCents, currency)} · {confirmedBooking.paymentStatus} ({paymentLabel(confirmedBooking.paymentMethod)})
             </p>
           </div>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
@@ -156,6 +213,8 @@ function BookContent() {
       </div>
     );
   }
+
+  const studioCurrency = currentProvider?.currency || 'USD';
 
   return (
     <div className="bg-[#F8FAFC] py-10 lg:py-14">
@@ -201,7 +260,7 @@ function BookContent() {
                 >
                   {(currentProvider?.services ?? []).map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} ({formatMoney(s.priceCents)})
+                      {s.name} ({formatMoney(s.priceCents, studioCurrency)})
                     </option>
                   ))}
                 </select>
@@ -269,7 +328,7 @@ function BookContent() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600">Phone</label>
+                <label className="block text-xs font-semibold text-slate-600">Phone (for WhatsApp queue alerts)</label>
                 <input
                   type="text"
                   value={customerPhone}
@@ -278,15 +337,22 @@ function BookContent() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600">Payment</label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Studio Payment Method
+                </label>
                 <select
                   value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  onChange={(e) => setPaymentMethodDraft(e.target.value)}
                   className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
                 >
-                  <option value="card">Pay by Card Now</option>
-                  <option value="cash">Pay at Studio</option>
-                  <option value="apple_pay">Apple Pay at Check-In</option>
+                  {allowedPaymentMethods.map((m) => (
+                    <option key={m} value={m}>
+                      {paymentLabel(m)}
+                      {m === 'wallet'
+                        ? ` (${formatMoney(user?.walletBalanceCents ?? 0, studioCurrency)} avail)`
+                        : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="sm:col-span-2">
@@ -321,28 +387,68 @@ function BookContent() {
                   <p className="text-xs text-slate-500">{currentProvider.name}</p>
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
                     <MapPin className="size-3 text-[#0E63B0]" />
-                    {currentProvider.neighborhood}
+                    {currentProvider.landmark || currentProvider.neighborhood}
                   </p>
                 </div>
               </div>
             )}
 
             {currentService && (
-              <div className="space-y-2 text-sm">
+              <div className="space-y-3 text-sm">
                 <div className="flex justify-between">
                   <span className="font-medium text-[#0A1628]">{currentService.name}</span>
                   <span className="font-mono font-semibold tabular-nums">
-                    {formatMoney(currentService.priceCents)}
+                    {formatMoney(billingPreview.subtotalCents, studioCurrency)}
                   </span>
                 </div>
                 <p className="flex items-center gap-1.5 text-xs text-slate-500">
                   <Clock className="size-3.5" />
-                  {formatDuration(currentService.durationMin)}
+                  {formatDuration(currentService.durationMin)} · Avg wait ~
+                  {currentProvider?.averageWaitMinutes || 10} min
                 </p>
                 <p className="flex items-center gap-1.5 text-xs text-slate-600 tabular-nums">
                   <CalendarDays className="size-3.5 text-[#0E63B0]" />
                   {formatDateLabel(date)} {selectedTime ? `· ${formatTime12h(selectedTime)}` : ''}
                 </p>
+
+                <div className="space-y-1.5 border-t border-slate-100 pt-3 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Service Subtotal</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(billingPreview.subtotalCents, studioCurrency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Platform Fee (Flat)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(billingPreview.platformFeeCents, studioCurrency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Tax ({taxPercent}%)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(billingPreview.taxCents, studioCurrency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-100 pt-2 text-sm font-semibold text-[#0A1628]">
+                    <span>Total Due ({studioCurrency})</span>
+                    <span className="font-mono text-[#0E63B0] tabular-nums">
+                      {formatMoney(billingPreview.totalCents, studioCurrency)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {paymentMethod === 'wallet' && (
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#0A1628]">
+                  <Wallet className="size-3.5 text-[#0E63B0]" />
+                  ReserveMe Wallet
+                </span>
+                <span className="font-mono font-semibold text-[#0D9488] tabular-nums">
+                  {formatMoney(user?.walletBalanceCents ?? 0, studioCurrency)}
+                </span>
               </div>
             )}
 

@@ -1,15 +1,47 @@
 export type UserRole = 'customer' | 'professional' | 'admin';
 
+export type AuthProviderType = 'password' | 'google' | 'admin_provisioned';
+
+export interface SavedPaymentMethod {
+  id: string;
+  type: 'card' | 'apple_pay' | 'upi' | 'wallet' | 'bank';
+  label: string;
+  last4?: string;
+  expiry?: string;
+  isDefault: boolean;
+}
+
+export interface WalletTransaction {
+  id: string;
+  type: 'topup' | 'debit' | 'refund';
+  amountCents: number;
+  description: string;
+  paymentMethodLabel?: string;
+  createdAt: string;
+}
+
+export interface LocalAddressEntry {
+  id: string;
+  country: string;
+  state: string;
+  district: string;
+  landmark: string;
+}
+
 export interface UserAccount {
   id: string;
   name: string;
   email: string;
   phone: string;
   role: UserRole;
+  authProvider?: AuthProviderType;
   avatarUrl: string;
   address: string;
   city: string;
   suspended: boolean;
+  walletBalanceCents: number;
+  savedPaymentMethods: SavedPaymentMethod[];
+  walletTransactions: WalletTransaction[];
   createdAt: string;
   lastActiveAt: string;
 }
@@ -43,12 +75,18 @@ export interface ProfessionalProfile {
   description: string;
   avatarUrl: string;
   coverUrl: string;
+  galleryImages: string[];
+  maxGalleryImages: number;
   phone: string;
   email: string;
   website: string;
   address: string;
   city: string;
   neighborhood: string;
+  country: string;
+  state: string;
+  district: string;
+  landmark: string;
   latitude: number;
   longitude: number;
   verified: boolean;
@@ -58,7 +96,10 @@ export interface ProfessionalProfile {
   averageRating: number;
   reviewCount: number;
   startingPriceCents: number;
+  averageWaitMinutes: number;
   nextAvailableLabel: string;
+  currency: string;
+  platformFeeCents: number;
   paymentMethods: string[];
   weeklyHours: WeeklySlot[];
   services: ServiceItem[];
@@ -66,6 +107,14 @@ export interface ProfessionalProfile {
 }
 
 export type BookingStatus = 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled';
+
+export interface BookingLineItem {
+  serviceId: string;
+  name: string;
+  durationMin: number;
+  priceCents: number;
+  quantity: number;
+}
 
 export interface BookingRecord {
   id: string;
@@ -78,6 +127,11 @@ export interface BookingRecord {
   serviceName: string;
   serviceCategory: string;
   durationMin: number;
+  lineItems: BookingLineItem[];
+  subtotalCents: number;
+  platformFeeCents: number;
+  taxCents: number;
+  currency: string;
   customerId: string;
   customerName: string;
   customerEmail: string;
@@ -89,6 +143,7 @@ export interface BookingRecord {
   paymentMethod: string;
   priceCents: number;
   queueMinutes: number;
+  queueOrder: number;
   notes: string;
   createdAt: string;
 }
@@ -120,6 +175,36 @@ export interface ClientCrmRecord {
   notes: string;
 }
 
+export interface EmailLogRecord {
+  id: string;
+  recipientEmail: string;
+  recipientName: string;
+  subject: string;
+  template:
+    | 'welcome'
+    | 'booking_confirmed'
+    | 'booking_updated'
+    | 'booking_cancelled'
+    | 'professional_credentials'
+    | 'role_upgraded'
+    | 'queue_alert'
+    | 'system_test';
+  bodyPreview: string;
+  provider: 'supabase' | 'supabase_smtp' | 'outbox';
+  deliveryStatus: 'sent' | 'queued_preview' | 'failed';
+  createdAt: string;
+}
+
+export interface WhatsappLogRecord {
+  id: string;
+  recipientPhone: string;
+  recipientName: string;
+  message: string;
+  provider: 'whatsapp_webhook' | 'whatsapp_outbox';
+  deliveryStatus: 'sent' | 'queued_preview' | 'failed';
+  createdAt: string;
+}
+
 export interface PlatformSettings {
   categories: string[];
   taxPercent: number;
@@ -127,8 +212,16 @@ export interface PlatformSettings {
   emailRemindersEnabled: boolean;
   smsRemindersEnabled: boolean;
   whatsappEnabled: boolean;
+  whatsappSenderNumber: string;
+  autoNotifyNextQueue: boolean;
   autoApproveProviders: boolean;
   defaultCity: string;
+  defaultCurrency: string;
+  supportedCurrencies: string[];
+  defaultPlatformFeeCents: number;
+  maxGalleryImagesPerPro: number;
+  availablePaymentMethods: string[];
+  localAddresses: LocalAddressEntry[];
 }
 
 export interface SessionState {

@@ -1,41 +1,56 @@
-'use client';
-
-import React, { use, useEffect, useState } from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Calendar, Clock, Globe, MapPin, Phone, Star } from 'lucide-react';
-import { fastFetch } from '@/lib/api-client';
+import { Calendar, Clock, Globe, Images, MapPin, Phone, Star } from 'lucide-react';
 import { formatDuration, formatMoney } from '@/lib/format';
-import type { ProfessionalProfile, ReviewRecord } from '@/lib/types';
+import { getStore } from '@/lib/store.server';
 
-export default function ProviderProfilePage({
+export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const store = getStore();
+  const provider = store.professionals.find((p) => p.id === id);
+
+  if (!provider) {
+    return {
+      title: 'Specialist Not Found',
+      description: 'Explore verified local specialists on ReserveMe.',
+    };
+  }
+
+  const location = [provider.landmark || provider.neighborhood, provider.district || provider.city]
+    .filter(Boolean)
+    .join(', ');
+  const description = `${provider.businessName} (${provider.name}) in ${location} — ${provider.category}. Rated ${provider.averageRating.toFixed(1)}★ (${provider.reviewCount} reviews). ~${provider.averageWaitMinutes || 10} min wait.`;
+
+  return {
+    title: `${provider.businessName} — ${provider.category}`,
+    description,
+    alternates: {
+      canonical: `/provider/${encodeURIComponent(provider.id)}`,
+    },
+    openGraph: {
+      title: `${provider.businessName} | ReserveMe`,
+      description,
+      url: `https://reserveme.org/provider/${encodeURIComponent(provider.id)}`,
+      type: 'website',
+      images: [provider.coverUrl || provider.avatarUrl],
+    },
+  };
+}
+
+export default async function ProviderProfilePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = use(params);
-  const [provider, setProvider] = useState<ProfessionalProfile | null>(null);
-  const [reviews, setReviews] = useState<ReviewRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fastFetch<{ professional: ProfessionalProfile; reviews: ReviewRecord[] }>(
-      `/api/professionals/${encodeURIComponent(id)}`
-    )
-      .then(({ data }) => {
-        setProvider(data.professional);
-        setReviews(data.reviews ?? []);
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  }, [id]);
-
-  if (loading) {
-    return (
-      <div className="mx-auto max-w-5xl px-4 py-12">
-        <div className="h-64 animate-pulse rounded-2xl bg-slate-200" />
-      </div>
-    );
-  }
+  const { id } = await params;
+  const store = getStore();
+  const provider = store.professionals.find((p) => p.id === id) ?? null;
 
   if (!provider) {
     return (
@@ -53,9 +68,55 @@ export default function ProviderProfilePage({
     );
   }
 
+  const reviews = store.reviews
+    .filter((r) => r.providerId === provider.id && r.status === 'published')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const ratingBreakdown: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+  for (const r of reviews) {
+    const rounded = Math.min(5, Math.max(1, Math.round(r.rating)));
+    ratingBreakdown[rounded] += 1;
+  }
+
+  const currency = provider.currency || 'USD';
+  const gallery = Array.isArray(provider.galleryImages) ? provider.galleryImages : [];
+
+  const localBusinessJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'LocalBusiness',
+    name: provider.businessName,
+    description: provider.description,
+    url: `https://reserveme.org/provider/${provider.id}`,
+    telephone: provider.phone,
+    email: provider.email,
+    image: provider.avatarUrl,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: provider.address,
+      addressLocality: provider.district || provider.city,
+      addressRegion: provider.state || 'CA',
+      addressCountry: provider.country || 'US',
+    },
+    geo: {
+      '@type': 'GeoCoordinates',
+      latitude: provider.latitude,
+      longitude: provider.longitude,
+    },
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: provider.averageRating,
+      reviewCount: Math.max(1, provider.reviewCount),
+    },
+  };
+
   return (
     <div className="bg-[#F8FAFC] pb-16">
-      <div className="relative h-56 w-full overflow-hidden border-b border-slate-200 bg-slate-200 sm:h-72">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(localBusinessJsonLd) }}
+      />
+
+      <div className="relative h-60 w-full overflow-hidden bg-[#0A1628]">
         <img
           src={provider.coverUrl}
           alt={provider.businessName}
@@ -72,27 +133,52 @@ export default function ProviderProfilePage({
         <div className="relative rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div className="flex items-start gap-4">
-              <img
-                src={provider.avatarUrl}
-                alt={provider.name}
-                referrerPolicy="no-referrer"
-                className="size-20 shrink-0 rounded-2xl object-cover border-2 border-white shadow-md"
-              />
+              <div className="relative shrink-0">
+                <img
+                  src={provider.avatarUrl}
+                  alt={provider.name}
+                  referrerPolicy="no-referrer"
+                  className="size-20 rounded-2xl object-cover border-2 border-white shadow-md"
+                />
+                <span
+                  title={provider.bookingEnabled ? 'Available Now' : 'Currently Paused'}
+                  className={`absolute -right-1 -bottom-1 size-4 rounded-full border-2 border-white ${
+                    provider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                  }`}
+                />
+              </div>
               <div>
                 <h1 className="font-display text-2xl font-semibold text-[#0A1628] sm:text-3xl">
                   {provider.businessName}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600">
-                  {provider.name} · {provider.category} · {provider.neighborhood}
+                  {provider.name} · {provider.category} · {provider.landmark || provider.neighborhood}
+                  {provider.country ? `, ${provider.country}` : ''}
                 </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600 tabular-nums">
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
                   <span className="inline-flex items-center gap-1 font-semibold text-[#0A1628]">
                     <Star className="size-3.5 fill-amber-400 text-amber-400" />
                     {provider.averageRating.toFixed(1)} ({provider.reviewCount} reviews)
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className={provider.bookingEnabled ? 'text-[#0D9488] font-medium' : 'text-amber-600 font-medium'}>
-                    {provider.bookingEnabled ? 'Accepting Online Bookings' : 'Currently Paused'}
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                      provider.bookingEnabled ? 'text-emerald-700' : 'text-red-600'
+                    }`}
+                  >
+                    <span
+                      className={`size-2 rounded-full ${
+                        provider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                      }`}
+                    />
+                    {provider.bookingEnabled
+                      ? 'Accepting Online Reservations'
+                      : 'Currently Not Accepting'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-mono font-medium text-[#0E63B0]">
+                    <Clock className="size-3.5" />
+                    ~{provider.averageWaitMinutes || 10} min avg wait
                   </span>
                 </div>
               </div>
@@ -138,23 +224,64 @@ export default function ProviderProfilePage({
           </div>
         </div>
 
+        {/* Service Photo Gallery */}
+        {gallery.length > 0 && (
+          <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+            <div className="flex items-center justify-between">
+              <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-[#0A1628]">
+                <Images className="size-4 text-[#0E63B0]" />
+                <span>Studio &amp; Service Gallery</span>
+              </h2>
+              <span className="font-mono text-xs text-slate-400">
+                {gallery.length} photo{gallery.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+              {gallery.map((imgUrl, idx) => (
+                <div
+                  key={`${imgUrl}-${idx}`}
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 aspect-[16/10]"
+                >
+                  <img
+                    src={imgUrl}
+                    alt={`${provider.businessName} gallery ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Services List */}
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <h2 className="font-display text-lg font-semibold text-[#0A1628]">Services</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold text-[#0A1628]">
+              Services &amp; Pricing ({currency})
+            </h2>
+            <span className="text-xs text-slate-500">
+              Accepted: {provider.paymentMethods.map((m) => m.replace('_', ' ')).join(', ')}
+            </span>
+          </div>
           <div className="mt-4 divide-y divide-slate-100">
             {provider.services.map((srv) => (
               <div key={srv.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
                 <div>
                   <p className="text-sm font-semibold text-[#0A1628]">{srv.name}</p>
                   <p className="mt-0.5 text-xs text-slate-500">{srv.description}</p>
-                  <p className="mt-1 inline-flex items-center gap-1 font-mono text-xs text-slate-500 tabular-nums">
-                    <Clock className="size-3" />
-                    {formatDuration(srv.durationMin)}
+                  <p className="mt-1 inline-flex items-center gap-2 font-mono text-xs text-slate-500 tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="size-3" />
+                      {formatDuration(srv.durationMin)}
+                    </span>
+                    <span>·</span>
+                    <span>~{provider.averageWaitMinutes || 10} min wait</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
-                    {formatMoney(srv.priceCents)}
+                    {formatMoney(srv.priceCents, currency)}
                   </span>
                   {provider.bookingEnabled && (
                     <Link
@@ -170,22 +297,62 @@ export default function ProviderProfilePage({
           </div>
         </section>
 
-        {/* Reviews */}
+        {/* Ratings & Reviews */}
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <h2 className="font-display text-lg font-semibold text-[#0A1628]">Client Reviews</h2>
+          <div className="grid gap-6 border-b border-slate-100 pb-6 sm:grid-cols-[200px_1fr]">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#0A1628]">
+                Ratings &amp; Reviews
+              </h2>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="font-mono text-4xl font-semibold text-[#0A1628] tabular-nums">
+                  {provider.averageRating.toFixed(1)}
+                </span>
+                <span className="text-xs text-slate-500">
+                  out of 5 ({reviews.length} review{reviews.length === 1 ? '' : 's'})
+                </span>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              {[5, 4, 3, 2, 1].map((star) => {
+                const count = ratingBreakdown[star] ?? 0;
+                const pct = reviews.length ? Math.round((count / reviews.length) * 100) : 0;
+                return (
+                  <div key={star} className="flex items-center gap-3 text-xs">
+                    <span className="w-8 font-mono font-semibold text-slate-600 tabular-nums">
+                      {star} ★
+                    </span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-amber-400"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-8 text-right font-mono text-slate-500 tabular-nums">
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {reviews.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-500">No published reviews yet.</p>
+            <p className="mt-5 text-sm text-slate-500">No published reviews yet.</p>
           ) : (
-            <div className="mt-4 space-y-4">
+            <div className="mt-5 space-y-4">
               {reviews.map((rev) => (
                 <div key={rev.id} className="border-b border-slate-100 pb-4 last:border-0">
                   <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold text-[#0A1628]">{rev.customerName}</p>
+                    <div>
+                      <p className="text-sm font-semibold text-[#0A1628]">{rev.customerName}</p>
+                      <p className="text-xs text-slate-400">{rev.serviceName}</p>
+                    </div>
                     <span className="font-mono text-xs font-semibold text-amber-600 tabular-nums">
                       {rev.rating}.0 ★
                     </span>
                   </div>
-                  <p className="mt-1 text-sm text-slate-600">{rev.comment}</p>
+                  <p className="mt-2 text-sm text-slate-600">{rev.comment}</p>
                   {rev.reply && (
                     <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
                       <strong>Studio Reply:</strong> {rev.reply}

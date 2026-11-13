@@ -3,17 +3,25 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowDown,
+  ArrowUp,
   Briefcase,
   CalendarCheck2,
   CheckCircle2,
   Clock,
   CreditCard,
+  Edit3,
+  ImagePlus,
   LayoutDashboard,
+  LocateFixed,
   MapPin,
+  MessageCircle,
   MessageSquare,
+  Minus,
   Plus,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
 import { fastFetch, mutateApi } from '@/lib/api-client';
@@ -22,8 +30,10 @@ import type {
   BookingRecord,
   BookingStatus,
   ClientCrmRecord,
+  LocalAddressEntry,
   ProfessionalProfile,
   ReviewRecord,
+  ServiceItem,
   UserAccount,
   WeeklySlot,
 } from '@/lib/types';
@@ -45,7 +55,30 @@ interface ProfessionalPayload {
   clients: ClientCrmRecord[];
   reviews: ReviewRecord[];
   categories: string[];
+  localAddresses: LocalAddressEntry[];
+  pricingConfig: {
+    taxPercent: number;
+    defaultPlatformFeeCents: number;
+    maxGalleryImagesPerPro: number;
+  };
 }
+
+interface QueueAlertSummary {
+  customerName: string;
+  queuePosition: number;
+  estimatedWaitMinutes: number;
+  emailSent: boolean;
+  whatsappSent: boolean;
+}
+
+const PRESET_GALLERY_PHOTOS = [
+  '/images/studio_detail_1.jpg',
+  '/images/studio_detail_2.jpg',
+  '/images/pro_avatar_elena.jpg',
+  '/images/pro_avatar_marcus.jpg',
+  '/images/pro_avatar_aria.jpg',
+  '/images/pro_avatar_devon.jpg',
+];
 
 export default function ProfessionalDashboardPage() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -53,27 +86,51 @@ export default function ProfessionalDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [queueAlert, setQueueAlert] = useState<QueueAlertSummary | null>(null);
 
+  // Appointments filters (including old/past reservations by status)
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'active' | 'past'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | BookingStatus>('all');
+
+  // POS terminal state
   const [selectedCheckoutId, setSelectedCheckoutId] = useState<string | null>(null);
   const [checkoutMethod, setCheckoutMethod] = useState('card');
+  const [checkoutStatus, setCheckoutStatus] = useState<BookingStatus>('completed');
+  const [posAddServiceId, setPosAddServiceId] = useState('');
 
+  // Service creation & editing
   const [newServiceName, setNewServiceName] = useState('');
   const [newServiceDesc, setNewServiceDesc] = useState('');
   const [newServiceDuration, setNewServiceDuration] = useState('60');
   const [newServicePrice, setNewServicePrice] = useState('120');
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+  const [editSrvName, setEditSrvName] = useState('');
+  const [editSrvDesc, setEditSrvDesc] = useState('');
+  const [editSrvDuration, setEditSrvDuration] = useState('60');
+  const [editSrvPrice, setEditSrvPrice] = useState('100');
 
+  // Reviews reply & edit state
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
+
+  // Weekly hours
   const [hoursDraft, setHoursDraft] = useState<WeeklySlot[]>([]);
 
+  // Profile, GPS & Cascading Local Address state
   const [bizName, setBizName] = useState('');
   const [bizTagline, setBizTagline] = useState('');
   const [bizCategory, setBizCategory] = useState('');
   const [bizPhone, setBizPhone] = useState('');
   const [bizAddress, setBizAddress] = useState('');
-  const [bizNeighborhood, setBizNeighborhood] = useState('');
+  const [bizCountry, setBizCountry] = useState('');
+  const [bizState, setBizState] = useState('');
+  const [bizDistrict, setBizDistrict] = useState('');
+  const [bizLandmark, setBizLandmark] = useState('');
+  const [bizWaitMins, setBizWaitMins] = useState('15');
   const [bizLat, setBizLat] = useState('');
   const [bizLng, setBizLng] = useState('');
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+  const [galleryUrlInput, setGalleryUrlInput] = useState('');
 
   const applyPayload = useCallback((data: ProfessionalPayload) => {
     setError(null);
@@ -84,23 +141,40 @@ export default function ProfessionalDashboardPage() {
     setBizCategory(data.provider.category);
     setBizPhone(data.provider.phone);
     setBizAddress(data.provider.address);
-    setBizNeighborhood(data.provider.neighborhood);
+    setBizCountry(data.provider.country || '');
+    setBizState(data.provider.state || '');
+    setBizDistrict(data.provider.district || '');
+    setBizLandmark(data.provider.landmark || data.provider.neighborhood || '');
+    setBizWaitMins(String(data.provider.averageWaitMinutes ?? 15));
     setBizLat(String(data.provider.latitude));
     setBizLng(String(data.provider.longitude));
+    if (data.provider.paymentMethods?.length > 0) {
+      setCheckoutMethod((prev) =>
+        data.provider.paymentMethods.includes(prev) ? prev : data.provider.paymentMethods[0]
+      );
+    }
+    if (data.provider.services?.length > 0) {
+      setPosAddServiceId((prev) =>
+        data.provider.services.some((s) => s.id === prev) ? prev : data.provider.services[0].id
+      );
+    }
   }, []);
 
-  const loadData = useCallback(async (force = false) => {
-    try {
-      const { data } = await fastFetch<ProfessionalPayload>('/api/dashboard/professional', {
-        forceRefresh: force,
-      });
-      applyPayload(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load professional cockpit.');
-    } finally {
-      setLoading(false);
-    }
-  }, [applyPayload]);
+  const loadData = useCallback(
+    async (force = false) => {
+      try {
+        const { data } = await fastFetch<ProfessionalPayload>('/api/dashboard/professional', {
+          forceRefresh: force,
+        });
+        applyPayload(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load professional cockpit.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyPayload]
+  );
 
   useEffect(() => {
     let active = true;
@@ -123,39 +197,80 @@ export default function ProfessionalDashboardPage() {
 
   const showNotice = (msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice(null), 3500);
+    setTimeout(() => setNotice(null), 4500);
   };
 
-  const runMutation = async (body: unknown, successMsg?: string) => {
-    await mutateApi('/api/dashboard/professional', 'POST', body, [
-      '/api/dashboard/professional',
-      '/api/professionals',
-      '/api/dashboard/admin',
-      '/api/dashboard/customer',
-    ]);
-    if (successMsg) showNotice(successMsg);
-    await loadData(true);
+  const runMutation = async <T = Record<string, unknown>>(
+    body: unknown,
+    successMsg?: string
+  ): Promise<T | null> => {
+    try {
+      setError(null);
+      const res = await mutateApi<T>('/api/dashboard/professional', 'POST', body, [
+        '/api/dashboard/professional',
+        '/api/professionals',
+        '/api/dashboard/admin',
+        '/api/dashboard/customer',
+      ]);
+      if (successMsg) showNotice(successMsg);
+      await loadData(true);
+      return res;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action failed.');
+      return null;
+    }
   };
+
+  const handleGetCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('Geolocation is not supported in this browser.');
+      return;
+    }
+    setGpsStatus('Fetching live GPS coordinates...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setBizLat(String(lat));
+        setBizLng(String(lng));
+        setGpsStatus(`Locked GPS pin: ${lat}, ${lng}. Click Save Profile to update Google Map.`);
+      },
+      (err) => {
+        setGpsStatus(`Location access unavailable (${err.message}). You can enter coordinates manually.`);
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const openEditService = (srv: ServiceItem) => {
+    setEditingService(srv);
+    setEditSrvName(srv.name);
+    setEditSrvDesc(srv.description);
+    setEditSrvDuration(String(srv.durationMin));
+    setEditSrvPrice(String((srv.priceCents / 100).toFixed(2).replace(/\.00$/, '')));
+  };
+
+  const currency = payload?.provider.currency || 'USD';
 
   const navItems: WorkspaceNavItem[] = [
     { id: 'overview', label: 'Cockpit Overview', icon: LayoutDashboard },
     {
       id: 'appointments',
-      label: 'Appointments & Tasks',
+      label: 'Reservations & Queue',
       icon: CalendarCheck2,
       badgeCount: payload?.metrics.activeQueueCount,
     },
     {
       id: 'deliver',
-      label: 'Deliver Service',
+      label: 'Point of Sale (POS)',
       icon: CreditCard,
       badgeCount: payload?.appointments.filter(
-        (a) => a.status === 'confirmed' || a.status === 'checked_in'
+        (a) => a.status === 'pending' || a.status === 'confirmed' || a.status === 'checked_in'
       ).length,
     },
     {
       id: 'services',
-      label: 'Services Catalog',
+      label: 'Services & Charges',
       icon: Briefcase,
       badgeCount: payload?.provider.services.length,
     },
@@ -163,18 +278,31 @@ export default function ProfessionalDashboardPage() {
     { id: 'clients', label: 'Clients CRM', icon: Users, badgeCount: payload?.clients.length },
     {
       id: 'reviews',
-      label: 'Reviews',
+      label: 'Reviews & Replies',
       icon: MessageSquare,
       badgeCount: payload?.metrics.unrespondedReviews,
     },
-    { id: 'profile', label: 'Profile & Map Pin', icon: MapPin },
+    { id: 'profile', label: 'Profile, GPS & Gallery', icon: MapPin },
   ];
 
   const filteredAppointments = useMemo(() => {
     const list = payload?.appointments ?? [];
-    if (statusFilter === 'all') return list;
-    return list.filter((a) => a.status === statusFilter);
-  }, [payload, statusFilter]);
+    return list.filter((a) => {
+      if (timelineFilter === 'active') {
+        if (a.status !== 'pending' && a.status !== 'confirmed' && a.status !== 'checked_in') {
+          return false;
+        }
+      } else if (timelineFilter === 'past') {
+        if (a.status !== 'completed' && a.status !== 'cancelled') {
+          return false;
+        }
+      }
+      if (statusFilter !== 'all' && a.status !== statusFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [payload, timelineFilter, statusFilter]);
 
   const deliverableQueue = useMemo(
     () =>
@@ -194,6 +322,47 @@ export default function ProfessionalDashboardPage() {
     return Math.max(100, ...vals);
   }, [payload]);
 
+  // Cascading local address options for Profile tab
+  const addrEntries = useMemo(() => payload?.localAddresses ?? [], [payload]);
+  const countries = useMemo(
+    () => Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
+    [addrEntries]
+  );
+  const states = useMemo(
+    () =>
+      Array.from(
+        new Set(addrEntries.filter((a) => !bizCountry || a.country === bizCountry).map((a) => a.state))
+      ).sort(),
+    [addrEntries, bizCountry]
+  );
+  const districts = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          addrEntries
+            .filter((a) => (!bizCountry || a.country === bizCountry) && (!bizState || a.state === bizState))
+            .map((a) => a.district)
+        )
+      ).sort(),
+    [addrEntries, bizCountry, bizState]
+  );
+  const landmarks = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          addrEntries
+            .filter(
+              (a) =>
+                (!bizCountry || a.country === bizCountry) &&
+                (!bizState || a.state === bizState) &&
+                (!bizDistrict || a.district === bizDistrict)
+            )
+            .map((a) => a.landmark)
+        )
+      ).sort(),
+    [addrEntries, bizCountry, bizState, bizDistrict]
+  );
+
   return (
     <WorkspaceShell
       role="professional"
@@ -212,17 +381,22 @@ export default function ProfessionalDashboardPage() {
                 void runMutation(
                   { action: 'toggle_booking_enabled' },
                   payload.provider.bookingEnabled
-                    ? 'New bookings paused.'
-                    : 'Bookings are now live on the map.'
+                    ? 'Reservations paused (Red dot shown on Map).'
+                    : 'Accepting reservations (Green dot shown on Map).'
                 )
               }
-              className={`inline-flex h-9 items-center rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                 payload.provider.bookingEnabled
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
               }`}
             >
-              {payload.provider.bookingEnabled ? 'Accepting Bookings' : 'Bookings Paused'}
+              <span
+                className={`size-2 rounded-full ${
+                  payload.provider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                }`}
+              />
+              <span>{payload.provider.bookingEnabled ? 'Accepting Reservations' : 'Not Accepting'}</span>
             </button>
             <Link
               href={`/find-pro?focus=${payload.provider.id}`}
@@ -244,6 +418,27 @@ export default function ProfessionalDashboardPage() {
           {error}
         </div>
       )}
+      {queueAlert && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-[#0A1628]">
+          <div className="flex items-center gap-2.5">
+            <MessageCircle className="size-4 shrink-0 text-[#0E63B0]" />
+            <span>
+              Auto-notified next customer <strong>{queueAlert.customerName}</strong> (Queue #
+              {queueAlert.queuePosition}, ~{queueAlert.estimatedWaitMinutes} min wait) via{' '}
+              {queueAlert.emailSent ? 'Email' : ''}
+              {queueAlert.emailSent && queueAlert.whatsappSent ? ' & ' : ''}
+              {queueAlert.whatsappSent ? 'WhatsApp' : ''}.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQueueAlert(null)}
+            className="text-xs font-semibold text-[#0E63B0] hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {loading && !payload ? (
         <div className="grid gap-4 sm:grid-cols-4">
@@ -257,9 +452,9 @@ export default function ProfessionalDashboardPage() {
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-medium text-slate-500">Settled Revenue</p>
+                  <p className="text-xs font-medium text-slate-500">Settled Revenue ({currency})</p>
                   <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
-                    {formatMoney(payload.metrics.totalRevenueCents)}
+                    {formatMoney(payload.metrics.totalRevenueCents, currency)}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -275,38 +470,30 @@ export default function ProfessionalDashboardPage() {
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-medium text-slate-500">Client Rating</p>
+                  <p className="text-xs font-medium text-slate-500">Avg Wait / Rating</p>
                   <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
-                    {payload.metrics.averageRating.toFixed(1)} ★
+                    {payload.provider.averageWaitMinutes}m · {payload.metrics.averageRating.toFixed(1)} ★
                   </p>
                 </div>
               </div>
 
               <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-                {/* 7-Day Booking Revenue Chart */}
                 <section className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-base font-semibold text-[#0A1628]">
-                        7-Day Scheduled Volume
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Daily revenue &amp; appointment counts
-                      </p>
-                    </div>
-                  </div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">7-Day Scheduled Volume</h2>
+                  <p className="text-xs text-slate-500">
+                    Daily revenue ({currency}) &amp; appointment counts
+                  </p>
                   <div className="mt-6 grid h-44 grid-cols-7 items-end gap-3 border-b border-slate-100 pb-3">
                     {payload.sevenDaySeries.map((pt) => {
                       const heightPct = Math.max(8, Math.round((pt.revenueDollars / maxChartRev) * 100));
                       return (
                         <div key={pt.day} className="flex h-full flex-col items-center justify-end gap-2">
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            ${pt.revenueDollars}
+                            {pt.revenueDollars}
                           </span>
                           <div
                             className="w-full max-w-[36px] rounded-t-md bg-[#0E63B0]/85 transition-all"
                             style={{ height: `${heightPct}%` }}
-                            title={`${pt.day}: ${pt.bookings} bookings · $${pt.revenueDollars}`}
                           />
                           <span className="text-xs font-medium text-slate-600">{pt.day}</span>
                         </div>
@@ -315,17 +502,14 @@ export default function ProfessionalDashboardPage() {
                   </div>
                 </section>
 
-                {/* Studio Task Checklist */}
                 <section className="rounded-xl border border-slate-200 bg-white p-6">
                   <h2 className="text-base font-semibold text-[#0A1628]">Daily Studio Tasks</h2>
                   <div className="mt-4 divide-y divide-slate-100">
                     <div className="flex items-center justify-between py-3">
                       <div>
-                        <p className="text-sm font-medium text-[#0A1628]">
-                          Deliver active queue
-                        </p>
+                        <p className="text-sm font-medium text-[#0A1628]">Open Point of Sale (POS)</p>
                         <p className="text-xs text-slate-500">
-                          {deliverableQueue.length} client{deliverableQueue.length === 1 ? '' : 's'} ready for check-in or checkout
+                          {deliverableQueue.length} client{deliverableQueue.length === 1 ? '' : 's'} in active queue
                         </p>
                       </div>
                       <button
@@ -333,15 +517,12 @@ export default function ProfessionalDashboardPage() {
                         onClick={() => setActiveTab('deliver')}
                         className="rounded-lg bg-[#0E63B0] px-3 py-1.5 text-xs font-semibold text-white"
                       >
-                        Open
+                        Open POS
                       </button>
                     </div>
-
                     <div className="flex items-center justify-between py-3">
                       <div>
-                        <p className="text-sm font-medium text-[#0A1628]">
-                          Reply to client reviews
-                        </p>
+                        <p className="text-sm font-medium text-[#0A1628]">Reply to client reviews</p>
                         <p className="text-xs text-slate-500">
                           {payload.metrics.unrespondedReviews} awaiting studio response
                         </p>
@@ -354,14 +535,12 @@ export default function ProfessionalDashboardPage() {
                         Respond
                       </button>
                     </div>
-
                     <div className="flex items-center justify-between py-3">
                       <div>
-                        <p className="text-sm font-medium text-[#0A1628]">
-                          Map icon &amp; coordinates
-                        </p>
+                        <p className="text-sm font-medium text-[#0A1628]">GPS Location &amp; Gallery</p>
                         <p className="text-xs text-slate-500">
-                          {payload.provider.neighborhood} · {payload.provider.latitude.toFixed(4)}, {payload.provider.longitude.toFixed(4)}
+                          {payload.provider.galleryImages?.length ?? 0}/{payload.provider.maxGalleryImages ?? 6} photos ·{' '}
+                          {payload.provider.latitude.toFixed(4)}, {payload.provider.longitude.toFixed(4)}
                         </p>
                       </div>
                       <button
@@ -369,7 +548,7 @@ export default function ProfessionalDashboardPage() {
                         onClick={() => setActiveTab('profile')}
                         className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0A1628]"
                       >
-                        Edit Pin
+                        Edit Studio
                       </button>
                     </div>
                   </div>
@@ -381,24 +560,47 @@ export default function ProfessionalDashboardPage() {
           {activeTab === 'appointments' && (
             <section className="rounded-xl border border-slate-200 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
-                <h2 className="text-base font-semibold text-[#0A1628]">All Appointments</h2>
-                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-                  {(['all', 'pending', 'confirmed', 'checked_in', 'completed', 'cancelled'] as const).map(
-                    (st) => (
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">
+                    Reservation Orders, Queue &amp; Past History
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Filter active or old reservations by status, adjust queue order, or jump straight to POS billing.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                    {(['all', 'active', 'past'] as const).map((t) => (
                       <button
-                        key={st}
+                        key={t}
                         type="button"
-                        onClick={() => setStatusFilter(st)}
+                        onClick={() => setTimelineFilter(t)}
                         className={`rounded-md px-2.5 py-1 text-xs font-semibold capitalize ${
-                          statusFilter === st
-                            ? 'bg-white text-[#0A1628] shadow-xs'
-                            : 'text-slate-600 hover:text-[#0A1628]'
+                          timelineFilter === t ? 'bg-white text-[#0A1628] shadow-xs' : 'text-slate-600'
                         }`}
                       >
-                        {st.replace('_', ' ')}
+                        {t === 'past' ? 'Old / Past' : t}
                       </button>
-                    )
-                  )}
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+                    {(['all', 'pending', 'confirmed', 'checked_in', 'completed', 'cancelled'] as const).map(
+                      (st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setStatusFilter(st)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold capitalize ${
+                            statusFilter === st
+                              ? 'bg-white text-[#0A1628] shadow-xs'
+                              : 'text-slate-600 hover:text-[#0A1628]'
+                          }`}
+                        >
+                          {st.replace('_', ' ')}
+                        </button>
+                      )
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -406,6 +608,7 @@ export default function ProfessionalDashboardPage() {
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
                     <tr>
+                      <th className="px-5 py-3">Queue</th>
                       <th className="px-5 py-3">Client</th>
                       <th className="px-5 py-3">Service</th>
                       <th className="px-5 py-3">Date &amp; Time</th>
@@ -415,110 +618,155 @@ export default function ProfessionalDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredAppointments.map((bk) => (
-                      <tr key={bk.id} className="hover:bg-slate-50/70">
-                        <td className="px-5 py-3.5">
-                          <p className="font-semibold text-[#0A1628]">{bk.customerName}</p>
-                          <p className="text-xs text-slate-500">{bk.customerEmail}</p>
-                        </td>
-                        <td className="px-5 py-3.5 text-slate-700">{bk.serviceName}</td>
-                        <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-slate-700">
-                          {formatDateLabel(bk.date)} · {formatTime12h(bk.time)}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs font-semibold capitalize">
-                          <span
-                            className={
-                              bk.status === 'completed'
-                                ? 'text-[#0D9488]'
-                                : bk.status === 'cancelled'
-                                  ? 'text-red-600'
-                                  : 'text-[#0E63B0]'
-                            }
-                          >
-                            {bk.status.replace('_', ' ')}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatMoney(bk.priceCents)}
-                        </td>
-                        <td className="px-5 py-3.5 text-right">
-                          <div className="inline-flex gap-1.5">
-                            {bk.status === 'pending' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void runMutation(
-                                    {
-                                      action: 'update_booking_status',
-                                      bookingId: bk.id,
-                                      status: 'confirmed',
-                                    },
-                                    'Booking confirmed.'
-                                  )
-                                }
-                                className="rounded-md bg-[#0E63B0] px-2.5 py-1 text-xs font-semibold text-white"
-                              >
-                                Confirm
-                              </button>
-                            )}
-                            {bk.status === 'confirmed' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void runMutation(
-                                    {
-                                      action: 'update_booking_status',
-                                      bookingId: bk.id,
-                                      status: 'checked_in',
-                                    },
-                                    'Client checked in.'
-                                  )
-                                }
-                                className="rounded-md bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white"
-                              >
-                                Check In
-                              </button>
-                            )}
-                            {(bk.status === 'confirmed' || bk.status === 'checked_in') && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void runMutation(
-                                    {
-                                      action: 'deliver_service',
-                                      bookingId: bk.id,
-                                      paymentMethod: bk.paymentMethod || 'card',
-                                    },
-                                    'Completed & marked paid.'
-                                  )
-                                }
-                                className="rounded-md bg-[#0D9488] px-2.5 py-1 text-xs font-semibold text-white"
-                              >
-                                Complete
-                              </button>
-                            )}
-                            {bk.status !== 'completed' && bk.status !== 'cancelled' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void runMutation(
-                                    {
-                                      action: 'update_booking_status',
-                                      bookingId: bk.id,
-                                      status: 'cancelled',
-                                    },
-                                    'Appointment cancelled.'
-                                  )
-                                }
-                                className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700"
-                              >
-                                Cancel
-                              </button>
-                            )}
-                          </div>
+                    {filteredAppointments.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                          No reservations match this status filter.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredAppointments.map((bk) => {
+                        const isActive =
+                          bk.status === 'pending' || bk.status === 'confirmed' || bk.status === 'checked_in';
+                        return (
+                          <tr key={bk.id} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3.5">
+                              {isActive ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <span className="rounded bg-sky-50 px-2 py-0.5 font-mono text-xs font-semibold text-[#0E63B0]">
+                                    #{bk.queueOrder || 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title="Move up in queue"
+                                    onClick={() =>
+                                      void runMutation({
+                                        action: 'reorder_queue',
+                                        bookingId: bk.id,
+                                        direction: 'up',
+                                      })
+                                    }
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-[#0A1628]"
+                                  >
+                                    <ArrowUp className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    title="Move down in queue"
+                                    onClick={() =>
+                                      void runMutation({
+                                        action: 'reorder_queue',
+                                        bookingId: bk.id,
+                                        direction: 'down',
+                                      })
+                                    }
+                                    className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-[#0A1628]"
+                                  >
+                                    <ArrowDown className="size-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="font-mono text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <p className="font-semibold text-[#0A1628]">{bk.customerName}</p>
+                              <p className="text-xs text-slate-500">{bk.customerPhone}</p>
+                            </td>
+                            <td className="px-5 py-3.5 text-slate-700">{bk.serviceName}</td>
+                            <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-slate-700">
+                              {formatDateLabel(bk.date)} · {formatTime12h(bk.time)}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs font-semibold capitalize">
+                              <span
+                                className={
+                                  bk.status === 'completed'
+                                    ? 'text-[#0D9488]'
+                                    : bk.status === 'cancelled'
+                                      ? 'text-red-600'
+                                      : 'text-[#0E63B0]'
+                                }
+                              >
+                                {bk.status.replace('_', ' ')}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
+                              {formatMoney(bk.priceCents, bk.currency || currency)}
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                {isActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCheckoutId(bk.id);
+                                      setActiveTab('deliver');
+                                    }}
+                                    className="rounded-md bg-[#0E63B0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                                  >
+                                    Open in POS
+                                  </button>
+                                )}
+                                {bk.status === 'pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runMutation(
+                                        {
+                                          action: 'update_booking_status',
+                                          bookingId: bk.id,
+                                          status: 'confirmed',
+                                        },
+                                        'Booking confirmed.'
+                                      )
+                                    }
+                                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628]"
+                                  >
+                                    Confirm
+                                  </button>
+                                )}
+                                {bk.status === 'confirmed' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runMutation(
+                                        {
+                                          action: 'update_booking_status',
+                                          bookingId: bk.id,
+                                          status: 'checked_in',
+                                        },
+                                        'Client checked in.'
+                                      )
+                                    }
+                                    className="rounded-md bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white"
+                                  >
+                                    Check In
+                                  </button>
+                                )}
+                                {isActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runMutation(
+                                        {
+                                          action: 'update_booking_status',
+                                          bookingId: bk.id,
+                                          status: 'cancelled',
+                                        },
+                                        'Appointment cancelled.'
+                                      )
+                                    }
+                                    className="rounded-md border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -526,9 +774,13 @@ export default function ProfessionalDashboardPage() {
           )}
 
           {activeTab === 'deliver' && (
-            <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+            <div className="grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
+              {/* Left: Active Queued Reservations */}
               <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-base font-semibold text-[#0A1628]">Active Service Queue</h2>
+                <h2 className="text-base font-semibold text-[#0A1628]">Active Reservation Queue</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Select an ongoing reservation to modify services in Point of Sale and collect payment.
+                </p>
                 {deliverableQueue.length === 0 ? (
                   <p className="mt-4 text-sm text-slate-500">
                     All scheduled appointments have been delivered.
@@ -542,23 +794,28 @@ export default function ProfessionalDashboardPage() {
                           key={bk.id}
                           type="button"
                           onClick={() => setSelectedCheckoutId(bk.id)}
-                          className={`flex w-full items-center justify-between rounded-xl border p-4 text-left transition-colors ${
+                          className={`flex w-full items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors ${
                             active
-                              ? 'border-[#0E63B0] bg-sky-50/50'
+                              ? 'border-[#0E63B0] bg-sky-50/60'
                               : 'border-slate-200 hover:bg-slate-50'
                           }`}
                         >
-                          <div>
+                          <div className="min-w-0">
                             <p className="text-sm font-semibold text-[#0A1628]">
-                              {bk.customerName} · {bk.serviceName}
+                              <span className="mr-2 font-mono text-xs text-[#0E63B0]">
+                                #{bk.queueOrder || 1}
+                              </span>
+                              {bk.customerName}
                             </p>
+                            <p className="mt-0.5 truncate text-xs text-slate-600">{bk.serviceName}</p>
                             <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
                               {formatDateLabel(bk.date)} at {formatTime12h(bk.time)} ·{' '}
-                              <span className="capitalize">{bk.status.replace('_', ' ')}</span>
+                              <span className="capitalize">{bk.status.replace('_', ' ')}</span> · ~
+                              {bk.queueMinutes}m wait
                             </p>
                           </div>
-                          <span className="font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
-                            {formatMoney(bk.priceCents)}
+                          <span className="shrink-0 font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
+                            {formatMoney(bk.priceCents, bk.currency || currency)}
                           </span>
                         </button>
                       );
@@ -567,62 +824,273 @@ export default function ProfessionalDashboardPage() {
                 )}
               </section>
 
+              {/* Right: Dedicated Point of Sale Terminal */}
               <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-base font-semibold text-[#0A1628]">Checkout &amp; Settlement</h2>
+                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Point of Sale (POS) &amp; Queue Alert Checkout
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Add/remove services to adjust billing, pick payment method, and notify the next queued customer automatically.
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-[#0A1628]">
+                    {currency}
+                  </span>
+                </div>
+
                 {selectedDeliverable ? (
-                  <div className="mt-4 space-y-4">
-                    <div className="border-b border-slate-100 pb-4">
-                      <p className="text-sm font-semibold text-[#0A1628]">
-                        {selectedDeliverable.serviceName}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Client: {selectedDeliverable.customerName}
-                      </p>
-                      <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
-                        {formatMoney(selectedDeliverable.priceCents)}
-                      </p>
+                  <div className="mt-4 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3.5 text-xs">
+                      <div>
+                        <p className="font-semibold text-[#0A1628]">{selectedDeliverable.customerName}</p>
+                        <p className="text-slate-500">
+                          {selectedDeliverable.customerEmail} · {selectedDeliverable.customerPhone}
+                        </p>
+                      </div>
+                      <span className="rounded-md bg-white px-2.5 py-1 font-semibold capitalize text-[#0E63B0] border border-slate-200">
+                        {selectedDeliverable.status.replace('_', ' ')}
+                      </span>
                     </div>
+
+                    {/* Itemized Services on Bill */}
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600">
-                        Payment Method
-                      </label>
-                      <div className="mt-2 grid grid-cols-3 gap-2">
-                        {(['card', 'apple_pay', 'cash'] as const).map((method) => (
-                          <button
-                            key={method}
-                            type="button"
-                            onClick={() => setCheckoutMethod(method)}
-                            className={`rounded-lg border py-2 text-xs font-semibold capitalize ${
-                              checkoutMethod === method
-                                ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
-                                : 'border-slate-200 text-slate-600'
-                            }`}
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        Bill Line Items
+                      </p>
+                      <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                        {(selectedDeliverable.lineItems?.length
+                          ? selectedDeliverable.lineItems
+                          : [
+                              {
+                                serviceId: selectedDeliverable.serviceId,
+                                name: selectedDeliverable.serviceName,
+                                durationMin: selectedDeliverable.durationMin,
+                                priceCents:
+                                  selectedDeliverable.subtotalCents || selectedDeliverable.priceCents,
+                                quantity: 1,
+                              },
+                            ]
+                        ).map((item) => (
+                          <div
+                            key={item.serviceId}
+                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                           >
-                            {method.replace('_', ' ')}
-                          </button>
+                            <div>
+                              <p className="font-semibold text-[#0A1628]">
+                                {item.name}{' '}
+                                {item.quantity > 1 && (
+                                  <span className="font-mono text-[#0E63B0]">×{item.quantity}</span>
+                                )}
+                              </p>
+                              <p className="text-slate-500">
+                                {formatDuration(item.durationMin)} ·{' '}
+                                {formatMoney(item.priceCents, selectedDeliverable.currency || currency)} each
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="mr-2 font-mono font-semibold text-[#0A1628] tabular-nums">
+                                {formatMoney(
+                                  item.priceCents * item.quantity,
+                                  selectedDeliverable.currency || currency
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                title="Remove / decrement item"
+                                onClick={() =>
+                                  void runMutation(
+                                    {
+                                      action: 'pos_remove_service',
+                                      bookingId: selectedDeliverable.id,
+                                      serviceId: item.serviceId,
+                                    },
+                                    'Removed service from POS bill.'
+                                  )
+                                }
+                                className="inline-flex size-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:border-red-200 hover:text-red-600"
+                              >
+                                <Minus className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Increment item"
+                                onClick={() =>
+                                  void runMutation(
+                                    {
+                                      action: 'pos_add_service',
+                                      bookingId: selectedDeliverable.id,
+                                      serviceId: item.serviceId,
+                                    },
+                                    'Added quantity to POS bill.'
+                                  )
+                                }
+                                className="inline-flex size-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:border-[#0E63B0] hover:text-[#0E63B0]"
+                              >
+                                <Plus className="size-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         ))}
                       </div>
+
+                      {/* Add Extra Service onto ongoing reservation */}
+                      <div className="mt-3 flex gap-2">
+                        <select
+                          value={posAddServiceId}
+                          onChange={(e) => setPosAddServiceId(e.target.value)}
+                          className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                        >
+                          {payload.provider.services.map((srv) => (
+                            <option key={srv.id} value={srv.id}>
+                              {srv.name} ({formatMoney(srv.priceCents, currency)})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!posAddServiceId) return;
+                            void runMutation(
+                              {
+                                action: 'pos_add_service',
+                                bookingId: selectedDeliverable.id,
+                                serviceId: posAddServiceId,
+                              },
+                              'Service added to POS bill.'
+                            );
+                          }}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                        >
+                          <Plus className="size-3.5" />
+                          <span>Add to Bill</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Totals breakdown */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1.5 text-xs">
+                      <div className="flex justify-between text-slate-600">
+                        <span>Services Subtotal</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(
+                            selectedDeliverable.subtotalCents || selectedDeliverable.priceCents,
+                            selectedDeliverable.currency || currency
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Flat Platform Charge</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(
+                            selectedDeliverable.platformFeeCents ?? payload.provider.platformFeeCents ?? 0,
+                            selectedDeliverable.currency || currency
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Tax ({payload.pricingConfig.taxPercent}%)</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(
+                            selectedDeliverable.taxCents ?? 0,
+                            selectedDeliverable.currency || currency
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-semibold text-[#0A1628]">
+                        <span>Total Due</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(
+                            selectedDeliverable.priceCents,
+                            selectedDeliverable.currency || currency
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Payment Method & Target Status */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Payment Method
+                        </label>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {(payload.provider.paymentMethods ?? ['card', 'wallet', 'cash']).map(
+                            (method) => (
+                              <button
+                                key={method}
+                                type="button"
+                                onClick={() => setCheckoutMethod(method)}
+                                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold capitalize ${
+                                  checkoutMethod === method
+                                    ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
+                                    : 'border-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {method.replace('_', ' ')}
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Completion Status
+                        </label>
+                        <select
+                          value={checkoutStatus}
+                          onChange={(e) => setCheckoutStatus(e.target.value as BookingStatus)}
+                          className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold"
+                        >
+                          <option value="completed">Completed &amp; Paid</option>
+                          <option value="checked_in">Checked In (In Chair)</option>
+                        </select>
+                      </div>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() =>
-                        void runMutation(
+                      onClick={async () => {
+                        const res = await runMutation<{
+                          queueNotification?: {
+                            notifiedBooking: BookingRecord | null;
+                            queuePosition: number;
+                            estimatedWaitMinutes: number;
+                            emailSent: boolean;
+                            whatsappSent: boolean;
+                          };
+                          message?: string;
+                        }>(
                           {
-                            action: 'deliver_service',
+                            action: 'pos_complete_checkout',
                             bookingId: selectedDeliverable.id,
                             paymentMethod: checkoutMethod,
+                            status: checkoutStatus,
                           },
-                          'Service marked delivered & payment settled.'
-                        )
-                      }
+                          'Billing completed!'
+                        );
+                        if (res?.queueNotification?.notifiedBooking) {
+                          setQueueAlert({
+                            customerName: res.queueNotification.notifiedBooking.customerName,
+                            queuePosition: res.queueNotification.queuePosition,
+                            estimatedWaitMinutes: res.queueNotification.estimatedWaitMinutes,
+                            emailSent: res.queueNotification.emailSent,
+                            whatsappSent: res.queueNotification.whatsappSent,
+                          });
+                        }
+                      }}
                       className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0D9488] px-4 text-sm font-semibold text-white hover:bg-[#0f766e]"
                     >
                       <CheckCircle2 className="size-4" />
-                      <span>Complete &amp; Collect Payment</span>
+                      <span>Complete Billing &amp; Notify Next Queue</span>
                     </button>
                   </div>
                 ) : (
-                  <p className="mt-4 text-sm text-slate-500">Select an appointment to check out.</p>
+                  <p className="mt-4 text-sm text-slate-500">
+                    Select an ongoing reservation from the queue to open POS billing.
+                  </p>
                 )}
               </section>
             </div>
@@ -631,19 +1099,29 @@ export default function ProfessionalDashboardPage() {
           {activeTab === 'services' && (
             <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
               <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-base font-semibold text-[#0A1628]">Active Service Catalog</h2>
+                <h2 className="text-base font-semibold text-[#0A1628]">
+                  Service Catalog &amp; Charges ({currency})
+                </h2>
                 <div className="mt-4 divide-y divide-slate-100">
                   {payload.provider.services.map((srv) => (
-                    <div key={srv.id} className="flex items-center justify-between gap-4 py-4">
+                    <div key={srv.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
                       <div>
                         <p className="text-sm font-semibold text-[#0A1628]">{srv.name}</p>
                         <p className="mt-0.5 text-xs text-slate-500">{srv.description}</p>
                         <p className="mt-1 font-mono text-xs text-slate-600 tabular-nums">
-                          {formatDuration(srv.durationMin)} · {formatMoney(srv.priceCents)} ·{' '}
+                          {formatDuration(srv.durationMin)} · {formatMoney(srv.priceCents, currency)} ·{' '}
                           {srv.active ? 'Visible on Map' : 'Hidden'}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditService(srv)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#0E63B0] hover:bg-sky-50"
+                        >
+                          <Edit3 className="size-3" />
+                          <span>Edit Charge</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -684,9 +1162,11 @@ export default function ProfessionalDashboardPage() {
                       priceCents: Math.round(Number(newServicePrice) * 100),
                     },
                     'New service added.'
-                  ).then(() => {
-                    setNewServiceName('');
-                    setNewServiceDesc('');
+                  ).then((res) => {
+                    if (res) {
+                      setNewServiceName('');
+                      setNewServiceDesc('');
+                    }
                   });
                 }}
                 className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 self-start"
@@ -728,10 +1208,13 @@ export default function ProfessionalDashboardPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600">Price ($)</label>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Price ({currency})
+                    </label>
                     <input
                       type="number"
                       min={0}
+                      step="0.5"
                       value={newServicePrice}
                       onChange={(e) => setNewServicePrice(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm font-mono"
@@ -846,7 +1329,7 @@ export default function ProfessionalDashboardPage() {
                           {c.totalVisits}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatMoney(c.totalSpentCents)}
+                          {formatMoney(c.totalSpentCents, currency)}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono text-xs text-slate-600 tabular-nums">
                           {formatDateLabel(c.lastVisitDate)}
@@ -861,180 +1344,516 @@ export default function ProfessionalDashboardPage() {
 
           {activeTab === 'reviews' && (
             <div className="space-y-4 max-w-3xl">
-              {payload.reviews.map((rev) => (
-                <div key={rev.id} className="rounded-xl border border-slate-200 bg-white p-5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold text-[#0A1628]">
-                      {rev.customerName} · <span className="font-normal text-slate-500">{rev.serviceName}</span>
-                    </p>
-                    <span className="font-mono text-xs font-semibold text-amber-600 tabular-nums">
-                      {rev.rating}.0 ★
-                    </span>
+              {payload.reviews.map((rev) => {
+                const isEditing = editingReplyId === rev.id || !rev.reply;
+                return (
+                  <div key={rev.id} className="rounded-xl border border-slate-200 bg-white p-5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-[#0A1628]">
+                        {rev.customerName} ·{' '}
+                        <span className="font-normal text-slate-500">{rev.serviceName}</span>
+                      </p>
+                      <span className="font-mono text-xs font-semibold text-amber-600 tabular-nums">
+                        {rev.rating}.0 ★
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-slate-700">{rev.comment}</p>
+                    {rev.reply && editingReplyId !== rev.id ? (
+                      <div className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                        <p>
+                          <strong>Your Reply:</strong> {rev.reply}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingReplyId(rev.id);
+                            setReplyDrafts((prev) => ({ ...prev, [rev.id]: rev.reply }));
+                          }}
+                          className="shrink-0 font-semibold text-[#0E63B0] hover:underline"
+                        >
+                          Edit Reply
+                        </button>
+                      </div>
+                    ) : isEditing ? (
+                      <div className="mt-3 flex gap-2">
+                        <input
+                          type="text"
+                          value={replyDrafts[rev.id] ?? rev.reply ?? ''}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))
+                          }
+                          placeholder="Write a public response..."
+                          className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runMutation(
+                              {
+                                action: 'reply_review',
+                                reviewId: rev.id,
+                                reply: replyDrafts[rev.id] ?? rev.reply ?? '',
+                              },
+                              'Reply published to public profile.'
+                            ).then((res) => {
+                              if (res) setEditingReplyId(null);
+                            })
+                          }
+                          className="h-9 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white"
+                        >
+                          {rev.reply ? 'Update Reply' : 'Post Reply'}
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
-                  <p className="mt-2 text-sm text-slate-700">{rev.comment}</p>
-                  {rev.reply ? (
-                    <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                      <strong>Your Reply:</strong> {rev.reply}
+                );
+              })}
+            </div>
+          )}
+
+          {activeTab === 'profile' && (
+            <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runMutation(
+                    {
+                      action: 'update_profile',
+                      businessName: bizName,
+                      tagline: bizTagline,
+                      category: bizCategory,
+                      phone: bizPhone,
+                      address: bizAddress,
+                      country: bizCountry || undefined,
+                      state: bizState || undefined,
+                      district: bizDistrict || undefined,
+                      landmark: bizLandmark || undefined,
+                      neighborhood: bizLandmark || undefined,
+                      averageWaitMinutes: Number(bizWaitMins || 15),
+                      latitude: Number(bizLat),
+                      longitude: Number(bizLng),
+                    },
+                    'Business profile & live GPS map pin updated.'
+                  );
+                }}
+                className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+              >
+                <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
+                  <img
+                    src={payload.provider.avatarUrl}
+                    alt={payload.provider.name}
+                    referrerPolicy="no-referrer"
+                    className="size-16 rounded-full object-cover border-2 border-[#0E63B0]"
+                  />
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Studio Profile, Local Address &amp; Live GPS Map Pin
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Your portrait appears on the Google Map with a{' '}
+                      <span className="font-semibold text-emerald-700">Green dot</span> when accepting reservations or{' '}
+                      <span className="font-semibold text-red-700">Red dot</span> when paused.
                     </p>
-                  ) : (
-                    <div className="mt-3 flex gap-2">
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Business Name</label>
+                    <input
+                      type="text"
+                      value={bizName}
+                      onChange={(e) => setBizName(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Category</label>
+                    <select
+                      value={bizCategory}
+                      onChange={(e) => setBizCategory(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                    >
+                      {payload.categories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-600">Tagline</label>
+                    <input
+                      type="text"
+                      value={bizTagline}
+                      onChange={(e) => setBizTagline(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Street Address</label>
+                    <input
+                      type="text"
+                      value={bizAddress}
+                      onChange={(e) => setBizAddress(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Phone &amp; Avg Wait (min)
+                    </label>
+                    <div className="mt-1 grid grid-cols-[1fr_92px] gap-2">
                       <input
                         type="text"
-                        value={replyDrafts[rev.id] ?? ''}
-                        onChange={(e) =>
-                          setReplyDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))
-                        }
-                        placeholder="Write a public response..."
-                        className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                        value={bizPhone}
+                        onChange={(e) => setBizPhone(e.target.value)}
+                        className="h-10 rounded-lg border border-slate-200 px-3 text-sm"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={180}
+                        value={bizWaitMins}
+                        onChange={(e) => setBizWaitMins(e.target.value)}
+                        title="Average wait time in minutes"
+                        className="h-10 rounded-lg border border-slate-200 px-2.5 font-mono text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Cascading Local Address selectors */}
+                <div className="border-t border-slate-100 pt-3">
+                  <p className="text-xs font-semibold text-slate-600 mb-2">
+                    Cascading Local Address (Country → State → District → Landmark)
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-4">
+                    <select
+                      value={bizCountry}
+                      onChange={(e) => {
+                        setBizCountry(e.target.value);
+                        setBizState('');
+                        setBizDistrict('');
+                        setBizLandmark('');
+                      }}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                    >
+                      <option value="">Country</option>
+                      {countries.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bizState}
+                      onChange={(e) => {
+                        setBizState(e.target.value);
+                        setBizDistrict('');
+                        setBizLandmark('');
+                      }}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                    >
+                      <option value="">State</option>
+                      {states.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bizDistrict}
+                      onChange={(e) => {
+                        setBizDistrict(e.target.value);
+                        setBizLandmark('');
+                      }}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                    >
+                      <option value="">District</option>
+                      {districts.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bizLandmark}
+                      onChange={(e) => setBizLandmark(e.target.value)}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                    >
+                      <option value="">Landmark</option>
+                      {landmarks.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Live GPS Location Capture */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[#0A1628]">
+                        Google Map Coordinates
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Use device GPS to lock your exact storefront coordinates on the live map.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGetCurrentLocation}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                    >
+                      <LocateFixed className="size-3.5" />
+                      <span>Get Current Location</span>
+                    </button>
+                  </div>
+                  {gpsStatus && <p className="text-xs font-medium text-[#0E63B0]">{gpsStatus}</p>}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">Latitude</label>
+                      <input
+                        type="text"
+                        value={bizLat}
+                        onChange={(e) => setBizLat(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">Longitude</label>
+                      <input
+                        type="text"
+                        value={bizLng}
+                        onChange={(e) => setBizLng(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                >
+                  Save Profile &amp; Map Pin
+                </button>
+              </form>
+
+              {/* Service Photo Gallery (Limited by Admin) */}
+              <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 self-start">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Service Photo Gallery</h2>
+                    <p className="text-xs text-slate-500">
+                      Admin limit:{' '}
+                      <strong className="font-mono text-[#0A1628]">
+                        {payload.provider.galleryImages?.length ?? 0} /{' '}
+                        {payload.provider.maxGalleryImages ?? payload.pricingConfig.maxGalleryImagesPerPro}
+                      </strong>{' '}
+                      photos
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {(payload.provider.galleryImages ?? []).map((img) => (
+                    <div
+                      key={img}
+                      className="group relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 aspect-[4/3]"
+                    >
+                      <img
+                        src={img}
+                        alt="Studio gallery"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           void runMutation(
-                            {
-                              action: 'reply_review',
-                              reviewId: rev.id,
-                              reply: replyDrafts[rev.id] ?? '',
-                            },
-                            'Reply published.'
+                            { action: 'remove_gallery_image', imageUrl: img },
+                            'Gallery photo removed.'
                           )
                         }
-                        className="h-9 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white"
+                        aria-label="Remove gallery photo"
+                        className="absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full bg-white/90 text-red-600 shadow-sm hover:bg-red-50"
                       >
-                        Post Reply
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
 
-          {activeTab === 'profile' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void runMutation(
-                  {
-                    action: 'update_profile',
-                    businessName: bizName,
-                    tagline: bizTagline,
-                    category: bizCategory,
-                    phone: bizPhone,
-                    address: bizAddress,
-                    neighborhood: bizNeighborhood,
-                    latitude: Number(bizLat),
-                    longitude: Number(bizLng),
-                  },
-                  'Business profile & Google Map coordinates updated.'
-                );
-              }}
-              className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 space-y-4"
-            >
-              <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
-                <img
-                  src={payload.provider.avatarUrl}
-                  alt={payload.provider.name}
-                  referrerPolicy="no-referrer"
-                  className="size-16 rounded-full object-cover border-2 border-[#0E63B0]"
-                />
-                <div>
-                  <h2 className="text-base font-semibold text-[#0A1628]">
-                    Studio Profile &amp; Map Pin Coordinates
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Your portrait image appears directly as your icon pin on the Google Map.
+                {(payload.provider.galleryImages?.length ?? 0) <
+                (payload.provider.maxGalleryImages ?? payload.pricingConfig.maxGalleryImagesPerPro) ? (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!galleryUrlInput.trim()) return;
+                        void runMutation(
+                          { action: 'add_gallery_image', imageUrl: galleryUrlInput },
+                          'Gallery image added.'
+                        ).then((res) => {
+                          if (res) setGalleryUrlInput('');
+                        });
+                      }}
+                      className="flex gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={galleryUrlInput}
+                        onChange={(e) => setGalleryUrlInput(e.target.value)}
+                        placeholder="Paste image URL (/images/studio_detail_1.jpg or https://...)"
+                        className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white"
+                      >
+                        <ImagePlus className="size-3.5" />
+                        <span>Add</span>
+                      </button>
+                    </form>
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 mb-1.5">
+                        Quick-add studio images:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PRESET_GALLERY_PHOTOS.filter(
+                          (url) => !(payload.provider.galleryImages ?? []).includes(url)
+                        ).map((url) => (
+                          <button
+                            key={url}
+                            type="button"
+                            onClick={() =>
+                              void runMutation(
+                                { action: 'add_gallery_image', imageUrl: url },
+                                'Gallery photo added.'
+                              )
+                            }
+                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            + {url.split('/').pop()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Gallery image cap reached. Remove a photo or ask Admin to raise your limit.
                   </p>
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Business Name</label>
-                  <input
-                    type="text"
-                    value={bizName}
-                    onChange={(e) => setBizName(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Category</label>
-                  <select
-                    value={bizCategory}
-                    onChange={(e) => setBizCategory(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  >
-                    {payload.categories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-600">Tagline</label>
-                  <input
-                    type="text"
-                    value={bizTagline}
-                    onChange={(e) => setBizTagline(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Address</label>
-                  <input
-                    type="text"
-                    value={bizAddress}
-                    onChange={(e) => setBizAddress(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">Neighborhood</label>
-                  <input
-                    type="text"
-                    value={bizNeighborhood}
-                    onChange={(e) => setBizNeighborhood(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">
-                    Map Latitude
-                  </label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={bizLat}
-                    onChange={(e) => setBizLat(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">
-                    Map Longitude
-                  </label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    value={bizLng}
-                    onChange={(e) => setBizLng(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="inline-flex h-10 items-center rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
-              >
-                Save Map Pin &amp; Profile
-              </button>
-            </form>
+                )}
+              </section>
+            </div>
           )}
         </>
       ) : null}
+
+      {/* Edit Service Charge Modal */}
+      {editingService && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1628]/45 p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runMutation(
+                {
+                  action: 'update_service',
+                  serviceId: editingService.id,
+                  name: editSrvName,
+                  description: editSrvDesc,
+                  durationMin: Number(editSrvDuration),
+                  priceCents: Math.round(Number(editSrvPrice || 0) * 100),
+                },
+                'Service charge & details updated.'
+              ).then((res) => {
+                if (res) setEditingService(null);
+              });
+            }}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-semibold text-[#0A1628]">Edit Service Charge</h3>
+              <button
+                type="button"
+                onClick={() => setEditingService(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Service Name</label>
+              <input
+                type="text"
+                required
+                value={editSrvName}
+                onChange={(e) => setEditSrvName(e.target.value)}
+                className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Description</label>
+              <textarea
+                rows={2}
+                value={editSrvDesc}
+                onChange={(e) => setEditSrvDesc(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-200 p-2.5 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Duration (min)</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={300}
+                  value={editSrvDuration}
+                  onChange={(e) => setEditSrvDuration(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Charge ({currency})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={editSrvPrice}
+                  onChange={(e) => setEditSrvPrice(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingService(null)}
+                className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white"
+              >
+                Save Charge
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </WorkspaceShell>
   );
 }

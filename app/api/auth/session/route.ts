@@ -1,14 +1,33 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { generateTemporaryPassword } from '@/lib/auth-crypto.server';
+import { sendTransactionalEmail } from '@/lib/email.server';
+import { getSupabaseAdmin, getSupabaseBackendStatus, getSupabaseServerAnon } from '@/lib/supabase.server';
 import {
   bumpStoreVersion,
   getDefaultUserForRole,
   getStore,
   resolveSessionUser,
+  setUserPassword,
+  syncUserToSupabase,
+  verifyUserPassword,
 } from '@/lib/store.server';
-import type { UserRole } from '@/lib/types';
+import type { UserAccount, UserRole } from '@/lib/types';
 
 const VALID_ROLES = new Set<UserRole>(['customer', 'professional', 'admin']);
+
+function setSessionCookies(res: NextResponse, user: UserAccount) {
+  res.cookies.set('reserveme_uid', user.id, {
+    path: '/',
+    maxAge: 60 * 60 * 24 * 30,
+    sameSite: 'lax',
+  });
+  res.cookies.set('reserveme_role', user.role, {
+    path: '/',
+    maxAge: 60 * 60 * 24 * 30,
+    sameSite: 'lax',
+  });
+}
 
 export async function GET() {
   const cookieStore = await cookies();
@@ -24,6 +43,7 @@ export async function GET() {
     {
       user,
       providerId: linkedPro?.id ?? null,
+      backend: getSupabaseBackendStatus(),
     },
     {
       headers: {
@@ -35,14 +55,15 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
-    action?: 'switch_role' | 'login' | 'signup';
+    action?: 'switch_role' | 'login' | 'signup' | 'google_oauth';
     role?: UserRole;
     email?: string;
+    password?: string;
     name?: string;
-    businessName?: string;
     phone?: string;
     city?: string;
     address?: string;
+    avatarUrl?: string;
   };
 
   const store = getStore();
@@ -52,102 +73,242 @@ export async function POST(request: Request) {
     const targetRole = body.role && VALID_ROLES.has(body.role) ? body.role : 'customer';
     const user = getDefaultUserForRole(targetRole);
     const res = NextResponse.json({ user, switched: true });
-    res.cookies.set('reserveme_uid', user.id, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
-    res.cookies.set('reserveme_role', user.role, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
+    setSessionCookies(res, user);
     return res;
   }
 
   if (body.action === 'login') {
     const email = (body.email ?? '').trim().toLowerCase();
-    const existing = store.users.find((u) => u.email.toLowerCase() === email);
-    const fallbackRole = body.role && VALID_ROLES.has(body.role) ? body.role : 'customer';
-    const user = existing ?? getDefaultUserForRole(fallbackRole);
-    if (user.suspended) {
-      return NextResponse.json({ error: 'This account is currently suspended.' }, { status: 403 });
+    const password = body.password ?? '';
+    if (!email || !password) {
+      return NextResponse.json(
+        { error: 'Please enter both email and password.' },
+        { status: 400 }
+      );
     }
-    const res = NextResponse.json({ user });
-    res.cookies.set('reserveme_uid', user.id, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
-    res.cookies.set('reserveme_role', user.role, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
+
+    const existing = store.users.find((u) => u.email.toLowerCase() === email);
+    if (!existing) {
+      // Attempt Supabase Auth login if configured
+      const supabaseAnon = getSupabaseServerAnon();
+      if (supabaseAnon) {
+        const { data, error } = await supabaseAnon.auth.signInWithPassword({ email, password });
+        if (!error && data.user) {
+          const newUser: UserAccount = {
+            id: `user-${data.user.id}`,
+            name: (data.user.user_metadata?.full_name as string) || email.split('@')[0],
+            email,
+            phone: '',
+            role: 'customer',
+            authProvider: 'password',
+            avatarUrl: '/images/pro_avatar_sophia.jpg',
+            address: '',
+            city: 'San Francisco, CA',
+            suspended: false,
+            walletBalanceCents: 0,
+            savedPaymentMethods: [],
+            walletTransactions: [],
+            createdAt: new Date().toISOString(),
+            lastActiveAt: new Date().toISOString(),
+          };
+          store.users.push(newUser);
+          setUserPassword(newUser.id, password);
+          void syncUserToSupabase(newUser);
+          const res = NextResponse.json({ user: newUser });
+          setSessionCookies(res, newUser);
+          return res;
+        }
+      }
+      return NextResponse.json(
+        { error: 'No account found for that email address.' },
+        { status: 401 }
+      );
+    }
+
+    if (existing.suspended) {
+      return NextResponse.json(
+        { error: 'This account is currently suspended.' },
+        { status: 403 }
+      );
+    }
+
+    // Verify password locally (or via Supabase if user has no local hash yet)
+    const hasLocalHash = Boolean(store.passwordHashes[existing.id]);
+    let authenticated = hasLocalHash ? verifyUserPassword(existing.id, password) : false;
+
+    if (!authenticated) {
+      const supabaseAnon = getSupabaseServerAnon();
+      if (supabaseAnon) {
+        const { error } = await supabaseAnon.auth.signInWithPassword({ email, password });
+        if (!error) {
+          authenticated = true;
+          setUserPassword(existing.id, password);
+        }
+      }
+    }
+
+    if (!authenticated) {
+      return NextResponse.json(
+        { error: 'Incorrect password. Please check your credentials and try again.' },
+        { status: 401 }
+      );
+    }
+
+    existing.lastActiveAt = new Date().toISOString();
+    bumpStoreVersion();
+    void syncUserToSupabase(existing);
+
+    const res = NextResponse.json({ user: existing });
+    setSessionCookies(res, existing);
     return res;
   }
 
   if (body.action === 'signup') {
     const email = (body.email ?? '').trim().toLowerCase();
     const name = (body.name ?? '').trim();
-    const role: UserRole = body.role === 'professional' ? 'professional' : 'customer';
+    const password = body.password ?? '';
+
     if (!email || !name) {
-      return NextResponse.json({ error: 'Please enter your name and email address.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Please enter your full name and email address.' },
+        { status: 400 }
+      );
     }
+    if (password.length < 6) {
+      return NextResponse.json(
+        { error: 'Password must be at least 6 characters.' },
+        { status: 400 }
+      );
+    }
+
+    // Security policy: Public signup strictly creates Customer accounts only.
+    // Only Admins can create Professional login details or promote Customer -> Professional.
+    if (body.role && body.role !== 'customer') {
+      return NextResponse.json(
+        {
+          error:
+            'Public signup is restricted to Customer accounts. Only an Admin can provision Professional accounts or upgrade roles.',
+        },
+        { status: 403 }
+      );
+    }
+
     const existing = store.users.find((u) => u.email.toLowerCase() === email);
     if (existing) {
-      return NextResponse.json({ error: 'An account with this email already exists.' }, { status: 409 });
+      return NextResponse.json(
+        { error: 'An account with this email already exists.' },
+        { status: 409 }
+      );
+    }
+
+    // Sync to Supabase Auth if configured
+    const supabaseAdmin = getSupabaseAdmin();
+    if (supabaseAdmin) {
+      await supabaseAdmin.auth.admin
+        .createUser({
+          email,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: name, role: 'customer' },
+        })
+        .catch(() => undefined);
     }
 
     const userId = `user-${Date.now().toString(36)}`;
-    const newUser = {
+    const newUser: UserAccount = {
       id: userId,
       name,
       email,
       phone: body.phone?.trim() || '+1 (415) 555-0199',
-      role,
-      avatarUrl: role === 'professional' ? '/images/pro_avatar_elena.jpg' : '/images/pro_avatar_sophia.jpg',
+      role: 'customer',
+      authProvider: 'password',
+      avatarUrl: '/images/pro_avatar_sophia.jpg',
       address: body.address?.trim() || '500 Market St',
       city: body.city?.trim() || 'San Francisco, CA',
       suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
       createdAt: new Date().toISOString(),
       lastActiveAt: new Date().toISOString(),
     };
-    store.users.push(newUser);
 
-    if (role === 'professional') {
-      const proId = `pro-${Date.now().toString(36)}`;
-      store.professionals.push({
-        id: proId,
-        userId,
-        name,
-        businessName: body.businessName?.trim() || `${name} Studio`,
-        tagline: 'Verified specialist accepting online bookings',
-        category: store.settings.categories[0] ?? 'Beauty & Grooming',
-        description: 'Newly onboarded specialist studio ready for appointments.',
-        avatarUrl: '/images/pro_avatar_elena.jpg',
-        coverUrl: '/images/hero_reserve_studio.jpg',
-        phone: newUser.phone,
+    store.users.push(newUser);
+    setUserPassword(userId, password);
+    void syncUserToSupabase(newUser);
+
+    const emailLog = await sendTransactionalEmail({
+      to: newUser.email,
+      recipientName: newUser.name,
+      subject: 'Welcome to ReserveMe — Your Customer Account is Ready',
+      template: 'welcome',
+      text: `Hi ${newUser.name},\n\nWelcome to ReserveMe! Your customer account (${newUser.email}) is active. Browse verified local specialists on the map and manage all bookings from your Customer Dashboard.`,
+    });
+
+    const res = NextResponse.json({ user: newUser, emailSent: emailLog }, { status: 201 });
+    setSessionCookies(res, newUser);
+    return res;
+  }
+
+  if (body.action === 'google_oauth') {
+    const email = (body.email ?? '').trim().toLowerCase();
+    const name = (body.name ?? '').trim();
+    if (!email || !email.includes('@')) {
+      return NextResponse.json({ error: 'Valid Google email is required.' }, { status: 400 });
+    }
+
+    let user = store.users.find((u) => u.email.toLowerCase() === email);
+    let isNew = false;
+
+    if (!user) {
+      isNew = true;
+      const userId = `user-google-${Date.now().toString(36)}`;
+      user = {
+        id: userId,
+        name: name || email.split('@')[0],
         email,
-        website: '',
-        address: `${newUser.address}, ${newUser.city}`,
-        city: 'San Francisco',
-        neighborhood: 'Downtown',
-        latitude: 37.7897 + (Math.random() - 0.5) * 0.02,
-        longitude: -122.4014 + (Math.random() - 0.5) * 0.02,
-        verified: store.settings.autoApproveProviders,
-        bookingEnabled: true,
-        establishedYear: 2026,
-        staffCount: 1,
-        averageRating: 5.0,
-        reviewCount: 0,
-        startingPriceCents: 8000,
-        nextAvailableLabel: 'Tomorrow, 10:00 AM',
-        paymentMethods: ['card', 'cash'],
-        weeklyHours: store.professionals[0].weeklyHours.map((w) => ({ ...w })),
-        services: [
-          {
-            id: `srv-${Date.now().toString(36)}`,
-            providerId: proId,
-            name: 'Initial Consultation',
-            description: '45-minute introductory session.',
-            category: store.settings.categories[0] ?? 'Beauty & Grooming',
-            durationMin: 45,
-            priceCents: 8000,
-            active: true,
-          },
-        ],
+        phone: '+1 (415) 555-0180',
+        role: 'customer', // New Google sign-ins always start as Customer
+        authProvider: 'google',
+        avatarUrl: body.avatarUrl || '/images/pro_avatar_sophia.jpg',
+        address: 'San Francisco, CA',
+        city: 'San Francisco, CA',
+        suspended: false,
+        walletBalanceCents: 0,
+        savedPaymentMethods: [],
+        walletTransactions: [],
+        createdAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+      };
+      store.users.push(user);
+      setUserPassword(userId, generateTemporaryPassword(16));
+      void syncUserToSupabase(user);
+    } else {
+      if (user.suspended) {
+        return NextResponse.json(
+          { error: 'This account is currently suspended.' },
+          { status: 403 }
+        );
+      }
+      user.lastActiveAt = new Date().toISOString();
+      if (!user.authProvider) user.authProvider = 'google';
+      bumpStoreVersion();
+      void syncUserToSupabase(user);
+    }
+
+    let emailLog = null;
+    if (isNew) {
+      emailLog = await sendTransactionalEmail({
+        to: user.email,
+        recipientName: user.name,
+        subject: 'Welcome to ReserveMe (Google Sign-In)',
+        template: 'welcome',
+        text: `Hi ${user.name},\n\nYou signed in with Google as a ReserveMe Customer (${user.email}). Explore local specialists on the map and manage bookings in your Customer Dashboard.`,
       });
     }
 
-    bumpStoreVersion();
-    const res = NextResponse.json({ user: newUser }, { status: 201 });
-    res.cookies.set('reserveme_uid', newUser.id, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
-    res.cookies.set('reserveme_role', newUser.role, { path: '/', maxAge: 60 * 60 * 24 * 30, sameSite: 'lax' });
+    const res = NextResponse.json({ user, isNew, emailSent: emailLog });
+    setSessionCookies(res, user);
     return res;
   }
 

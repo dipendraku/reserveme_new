@@ -11,8 +11,8 @@ import {
   useAdvancedMarkerRef,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Calendar, MapPin, Phone, ShieldCheck, Star, Users } from 'lucide-react';
-import { formatMoney } from '@/lib/format';
+import { Calendar, Clock, MapPin, Phone, ShieldCheck, Star, Users } from 'lucide-react';
+import { formatDuration, formatMoney } from '@/lib/format';
 import type { ProfessionalProfile } from '@/lib/types';
 
 const Z_INDEX_SELECTED = 1000;
@@ -57,7 +57,7 @@ function ProfessionalImageMarker({
       position={{ lat: provider.latitude, lng: provider.longitude }}
       anchorPoint={AdvancedMarkerAnchorPoint.BOTTOM}
       zIndex={zIndex}
-      title={`${provider.businessName} — ${provider.name}`}
+      title={`${provider.businessName} — ${provider.name} (${provider.bookingEnabled ? 'Available' : 'Not Accepting'})`}
       onMouseEnter={() => onHover(provider.id)}
       onMouseLeave={() => onHover(null)}
       onClick={() => {
@@ -66,7 +66,7 @@ function ProfessionalImageMarker({
         }
       }}
     >
-      {/* Custom Image Icon Marker */}
+      {/* Custom Business/Profile Image Icon Marker with Green/Red Availability Dot */}
       <div className="group flex flex-col items-center cursor-pointer select-none">
         <div
           className={`relative rounded-full p-0.5 transition-transform duration-150 ${
@@ -80,11 +80,22 @@ function ProfessionalImageMarker({
           <div className="size-11 overflow-hidden rounded-full border-2 border-white bg-slate-200">
             <img
               src={provider.avatarUrl}
-              alt={provider.name}
+              alt={provider.businessName}
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
           </div>
+          {/* Live Availability Indicator Dot: Green = Accepting, Red = Not Accepting */}
+          <span
+            title={
+              provider.bookingEnabled
+                ? 'Accepting Reservations'
+                : 'Currently Not Accepting Reservations'
+            }
+            className={`absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full border-2 border-white shadow-xs ${
+              provider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+            }`}
+          />
           {provider.verified && (
             <span
               title="Verified Professional"
@@ -95,7 +106,7 @@ function ProfessionalImageMarker({
           )}
         </div>
 
-        {/* Crisp compact name + rating tag under portrait icon */}
+        {/* Crisp compact business/pro tag under portrait icon */}
         <div
           className={`mt-1 flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold shadow-sm whitespace-nowrap transition-colors ${
             isSelected
@@ -103,7 +114,13 @@ function ProfessionalImageMarker({
               : 'border-slate-200 bg-white text-[#0A1628]'
           }`}
         >
-          <span>{provider.name.split(' ')[0]}</span>
+          <span
+            className={`inline-block size-2 rounded-full ${
+              provider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+            }`}
+            aria-hidden="true"
+          />
+          <span>{provider.businessName.split(' ').slice(0, 2).join(' ')}</span>
           <span aria-hidden="true" className={isSelected ? 'text-sky-200' : 'text-slate-300'}>
             ·
           </span>
@@ -187,7 +204,6 @@ export function FindProMap({
     [providers, isVerifiedOnly]
   );
 
-  // Sort by descending latitude so southern pins render cleanly on top
   const sortedProviders = useMemo(() => {
     return [...visibleProviders].sort((a, b) => b.latitude - a.latitude);
   }, [visibleProviders]);
@@ -347,7 +363,7 @@ export function FindProMap({
             <InfoWindow
               anchor={anchoredMarker}
               pixelOffset={[0, -6]}
-              maxWidth={310}
+              maxWidth={340}
               onCloseClick={() => {
                 setInfoOpen(false);
                 onSelectProvider(null);
@@ -355,12 +371,19 @@ export function FindProMap({
             >
               <div className="p-1 font-sans text-[#0A1628]">
                 <div className="flex items-start gap-3">
-                  <img
-                    src={selectedProvider.avatarUrl}
-                    alt={selectedProvider.name}
-                    referrerPolicy="no-referrer"
-                    className="size-12 shrink-0 rounded-xl object-cover border border-slate-200"
-                  />
+                  <div className="relative shrink-0">
+                    <img
+                      src={selectedProvider.avatarUrl}
+                      alt={selectedProvider.businessName}
+                      referrerPolicy="no-referrer"
+                      className="size-12 rounded-xl object-cover border border-slate-200"
+                    />
+                    <span
+                      className={`absolute -right-1 -bottom-1 size-3.5 rounded-full border-2 border-white ${
+                        selectedProvider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                      }`}
+                    />
+                  </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold leading-snug text-[#0A1628]">
                       {selectedProvider.businessName}
@@ -368,16 +391,45 @@ export function FindProMap({
                     <p className="text-xs text-slate-500">
                       {selectedProvider.name} · {selectedProvider.category}
                     </p>
-                    <div className="mt-1 flex items-center gap-1 text-xs tabular-nums">
-                      <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                      <span className="font-semibold">
-                        {selectedProvider.averageRating.toFixed(1)}
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                        <span className="font-semibold">
+                          {selectedProvider.averageRating.toFixed(1)}
+                        </span>
+                        <span className="text-slate-500">
+                          ({selectedProvider.reviewCount})
+                        </span>
                       </span>
-                      <span className="text-slate-500">
-                        ({selectedProvider.reviewCount} reviews)
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-slate-600">
+                        <Clock className="size-3 text-[#0E63B0]" />
+                        ~{selectedProvider.averageWaitMinutes || 10}m wait
                       </span>
                     </div>
                   </div>
+                </div>
+
+                {/* Live Availability Banner */}
+                <div
+                  className={`mt-2.5 flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${
+                    selectedProvider.bookingEnabled
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`size-2 rounded-full ${
+                        selectedProvider.bookingEnabled ? 'bg-emerald-500' : 'bg-red-500'
+                      }`}
+                    />
+                    {selectedProvider.bookingEnabled
+                      ? 'Accepting Reservations'
+                      : 'Currently Not Accepting'}
+                  </span>
+                  <span className="font-mono text-[10px] opacity-85">
+                    {selectedProvider.nextAvailableLabel}
+                  </span>
                 </div>
 
                 <p className="mt-2.5 flex items-start gap-1.5 text-xs text-slate-600">
@@ -394,14 +446,24 @@ export function FindProMap({
 
                 {selectedProvider.services.length > 0 && (
                   <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5">
-                    {selectedProvider.services.slice(0, 2).map((srv) => (
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Services &amp; Wait Time
+                    </p>
+                    {selectedProvider.services.slice(0, 3).map((srv) => (
                       <div
                         key={srv.id}
                         className="flex items-center justify-between gap-2 text-xs"
                       >
-                        <span className="truncate font-medium text-slate-700">{srv.name}</span>
+                        <div className="min-w-0">
+                          <span className="block truncate font-medium text-slate-700">
+                            {srv.name}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {formatDuration(srv.durationMin)} · ~{selectedProvider.averageWaitMinutes || 10} min wait
+                          </span>
+                        </div>
                         <span className="shrink-0 font-mono font-semibold text-[#0E63B0] tabular-nums">
-                          {formatMoney(srv.priceCents)}
+                          {formatMoney(srv.priceCents, selectedProvider.currency || 'USD')}
                         </span>
                       </div>
                     ))}
@@ -413,15 +475,21 @@ export function FindProMap({
                     href={`/provider/${selectedProvider.id}`}
                     className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
                   >
-                    Full Profile
+                    Business Profile
                   </Link>
-                  <Link
-                    href={`/book?provider=${selectedProvider.id}`}
-                    className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0E63B0] px-2.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
-                  >
-                    <Calendar className="size-3" />
-                    <span>Book</span>
-                  </Link>
+                  {selectedProvider.bookingEnabled ? (
+                    <Link
+                      href={`/book?provider=${selectedProvider.id}`}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#0E63B0] px-2.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                    >
+                      <Calendar className="size-3" />
+                      <span>Book Now</span>
+                    </Link>
+                  ) : (
+                    <span className="inline-flex h-8 flex-1 items-center justify-center rounded-lg bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-500">
+                      Bookings Closed
+                    </span>
+                  )}
                 </div>
               </div>
             </InfoWindow>
