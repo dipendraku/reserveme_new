@@ -48,9 +48,13 @@ export function SiteHeader() {
 
   // Close menus on route changes
   useEffect(() => {
-    setAccountMenuOpen(false);
-    setOpenMenu(null);
-    setMobileOpen(false);
+    // Deferred to avoid a synchronous setState cascade during render commit.
+    const timer = setTimeout(() => {
+      setAccountMenuOpen(false);
+      setOpenMenu(null);
+      setMobileOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [pathname]);
 
   // Click outside to close account menu

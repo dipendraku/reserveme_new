@@ -501,7 +501,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 8. **Settings not enforced:** `bookingLeadHours`, `smsRemindersEnabled`, and `autoApproveProviders` are stored/displayed only. `computeAvailableSlots` ignores lead time, past dates, booking duration overlap (only exact start-time collisions), and staff count.
 9. **Auth surface:** cookies are not signed; `reserveme_role` is client-writable; no middleware protection for `/admin`, `/dashboard`, `/customer`.
 10. **`switchRole` is a stub**; `lib/supabase.client.ts` is currently unused.
-11. **Lint has 3 pre-existing `@next/next/no-img-element` warnings** (admin/dashboard avatars). No errors; builds ignore lint.
+11. **Lint is clean apart from `<img>` warnings** (`@next/next/no-img-element` on avatar/gallery images). No errors; builds ignore lint.
 12. **Multiple `description` names:** professional `update_profile` uses `descriptionText` for the business description; do not confuse it with `ServiceItem.description`.
 13. **Two sitemaps:** Next generates `/sitemap.xml` (`app/sitemap.ts`), and a custom `/site.xml` route exists; both are advertised in `robots.ts`.
 14. **Image sources:** files under `src/assets/images/` are not served by Next; runtime assets live in `public/`. Blog/`gallery` fields store either `/images/...` paths or `imageFileName` values prefixed by the page.
