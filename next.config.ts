@@ -4,6 +4,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.resolve(__dirname),
   reactStrictMode: true,
+  serverExternalPackages: ['nodemailer'],
   eslint: {
     ignoreDuringBuilds: true,
   },

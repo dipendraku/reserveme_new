@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Download,
   Edit3,
   ImagePlus,
   LayoutDashboard,
@@ -19,19 +20,26 @@ import {
   MessageSquare,
   Minus,
   Plus,
+  ShieldCheck,
   Trash2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
+import { AccountSecurity } from '@/components/security/account-security';
 import { fastFetch, mutateApi } from '@/lib/api-client';
-import { formatDateLabel, formatDuration, formatMoney, formatTime12h } from '@/lib/format';
+import { downloadCsv } from '@/lib/csv';
+import { makeMoneyFormatter } from '@/lib/currency';
+import { formatDateLabel, formatDuration, formatTime12h } from '@/lib/format';
 import type {
   BookingRecord,
   BookingStatus,
   ClientCrmRecord,
+  CommissionCharge,
   LocalAddressEntry,
   ProfessionalProfile,
+  ProviderCommissionConfig,
   ReviewRecord,
   ServiceItem,
   UserAccount,
@@ -56,10 +64,23 @@ interface ProfessionalPayload {
   reviews: ReviewRecord[];
   categories: string[];
   localAddresses: LocalAddressEntry[];
+  /** Platform default currency — every dashboard figure is shown in this currency. */
+  defaultCurrency: string;
   pricingConfig: {
     taxPercent: number;
     defaultPlatformFeeCents: number;
     maxGalleryImagesPerPro: number;
+  };
+  commission?: {
+    config: ProviderCommissionConfig | null;
+    charges: CommissionCharge[];
+    totals: {
+      dueCents: number;
+      pendingCents: number;
+      settledCents: number;
+      collectedThisMonthCents: number;
+    };
+    paymentMethods: string[];
   };
 }
 
@@ -112,6 +133,11 @@ export default function ProfessionalDashboardPage() {
   // Reviews reply & edit state
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
+
+  // Commission settlement state
+  const [selectedCommissionIds, setSelectedCommissionIds] = useState<string[]>([]);
+  const [commissionMethod, setCommissionMethod] = useState('cash');
+  const [commissionReference, setCommissionReference] = useState('');
 
   // Weekly hours
   const [hoursDraft, setHoursDraft] = useState<WeeklySlot[]>([]);
@@ -251,7 +277,10 @@ export default function ProfessionalDashboardPage() {
   };
 
   const currency = payload?.provider.currency || 'USD';
-
+  // Every money figure on the dashboard is rendered in the platform default
+  // currency; amounts stored in a provider currency are converted first.
+  const displayCurrency = payload?.defaultCurrency || 'USD';
+  const formatMoney = useMemo(() => makeMoneyFormatter(displayCurrency), [displayCurrency]);
   const navItems: WorkspaceNavItem[] = [
     { id: 'overview', label: 'Cockpit Overview', icon: LayoutDashboard },
     {
@@ -269,6 +298,12 @@ export default function ProfessionalDashboardPage() {
       ).length,
     },
     {
+      id: 'commission',
+      label: 'Commission & Settlement',
+      icon: Wallet,
+      badgeCount: (payload?.commission?.charges ?? []).filter((c) => c.status === 'due').length,
+    },
+    {
       id: 'services',
       label: 'Services & Charges',
       icon: Briefcase,
@@ -283,6 +318,7 @@ export default function ProfessionalDashboardPage() {
       badgeCount: payload?.metrics.unrespondedReviews,
     },
     { id: 'profile', label: 'Profile, GPS & Gallery', icon: MapPin },
+    { id: 'security', label: 'Security & 2FA', icon: ShieldCheck },
   ];
 
   const filteredAppointments = useMemo(() => {
@@ -452,7 +488,7 @@ export default function ProfessionalDashboardPage() {
             <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-xs font-medium text-slate-500">Settled Revenue ({currency})</p>
+                  <p className="text-xs font-medium text-slate-500">Settled Revenue ({displayCurrency})</p>
                   <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
                     {formatMoney(payload.metrics.totalRevenueCents, currency)}
                   </p>
@@ -481,7 +517,7 @@ export default function ProfessionalDashboardPage() {
                 <section className="rounded-xl border border-slate-200 bg-white p-6">
                   <h2 className="text-base font-semibold text-[#0A1628]">7-Day Scheduled Volume</h2>
                   <p className="text-xs text-slate-500">
-                    Daily revenue ({currency}) &amp; appointment counts
+                    Daily revenue ({displayCurrency}) &amp; appointment counts
                   </p>
                   <div className="mt-6 grid h-44 grid-cols-7 items-end gap-3 border-b border-slate-100 pb-3">
                     {payload.sevenDaySeries.map((pt) => {
@@ -489,7 +525,7 @@ export default function ProfessionalDashboardPage() {
                       return (
                         <div key={pt.day} className="flex h-full flex-col items-center justify-end gap-2">
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            {pt.revenueDollars}
+                            {formatMoney(Math.round(pt.revenueDollars * 100), 'USD')}
                           </span>
                           <div
                             className="w-full max-w-[36px] rounded-t-md bg-[#0E63B0]/85 transition-all"
@@ -836,7 +872,7 @@ export default function ProfessionalDashboardPage() {
                     </p>
                   </div>
                   <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-[#0A1628]">
-                    {currency}
+                    Charged in {currency} · shown in {displayCurrency}
                   </span>
                 </div>
 
@@ -1096,11 +1132,326 @@ export default function ProfessionalDashboardPage() {
             </div>
           )}
 
+          {activeTab === 'commission' && (() => {
+            const commission = payload.commission;
+            const config = commission?.config ?? null;
+            const charges = commission?.charges ?? [];
+            const totals = commission?.totals ?? {
+              dueCents: 0,
+              pendingCents: 0,
+              settledCents: 0,
+              collectedThisMonthCents: 0,
+            };
+            const dueCharges = charges.filter((charge) => charge.status === 'due');
+            const history = charges.filter((charge) => charge.status !== 'due');
+            const methods = commission?.paymentMethods?.length
+              ? commission.paymentMethods
+              : ['cash', 'card', 'bank'];
+
+            const toggleCharge = (id: string) => {
+              setSelectedCommissionIds((previous) =>
+                previous.includes(id) ? previous.filter((x) => x !== id) : [...previous, id]
+              );
+            };
+
+            const selectedTotal = dueCharges
+              .filter((charge) => selectedCommissionIds.includes(charge.id))
+              .reduce((sum, charge) => sum + charge.amountCents, 0);
+
+            return (
+              <div className="space-y-6">
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+                    <p className="text-xs font-medium text-amber-700">Due to ReserveMe</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-amber-900 tabular-nums">
+                      {formatMoney(totals.dueCents, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-sky-200 bg-sky-50 p-5">
+                    <p className="text-xs font-medium text-sky-700">Awaiting confirmation</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-sky-900 tabular-nums">
+                      {formatMoney(totals.pendingCents, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-5">
+                    <p className="text-xs font-medium text-slate-500">Settled (lifetime)</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                      {formatMoney(totals.settledCents, currency)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-5">
+                    <p className="text-xs font-medium text-slate-500">Collected this month</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                      {formatMoney(totals.collectedThisMonthCents, currency)}
+                    </p>
+                  </div>
+                </div>
+
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Your Platform Plan</h2>
+                  {config ? (
+                    <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                      <div>
+                        <p className="text-xs text-slate-500">Billing model</p>
+                        <p className="mt-0.5 text-sm font-semibold text-[#0A1628]">
+                          {config.model === 'monthly_rental'
+                            ? 'Monthly platform rental'
+                            : 'Commission per reservation'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Rate</p>
+                        <p className="mt-0.5 font-mono text-sm font-semibold text-[#0A1628]">
+                          {config.model === 'monthly_rental'
+                            ? `${formatMoney(config.monthlyFeeCents, config.currency)} / month`
+                            : config.percentBps > 0
+                              ? `${(config.percentBps / 100).toFixed(config.percentBps % 100 === 0 ? 0 : 2)}% of each completed booking`
+                              : `${formatMoney(config.perReservationFeeCents, config.currency)} per reservation`}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Status</p>
+                        <p className="mt-0.5 text-sm font-semibold text-[#0D9488]">
+                          {config.active ? 'Active' : 'Paused'}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-500">
+                      No commission plan assigned yet. Contact the platform administrator.
+                    </p>
+                  )}
+                </section>
+
+                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                    <div>
+                      <h2 className="text-base font-semibold text-[#0A1628]">
+                        Outstanding Commission
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Select charges and declare a payment to ReserveMe. Admin confirms receipt.
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+                      {dueCharges.length} due
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                        <tr>
+                          <th className="w-10 px-4 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label="Select all due charges"
+                              checked={
+                                dueCharges.length > 0 &&
+                                selectedCommissionIds.length === dueCharges.length
+                              }
+                              onChange={(e) =>
+                                setSelectedCommissionIds(
+                                  e.target.checked ? dueCharges.map((c) => c.id) : []
+                                )
+                              }
+                            />
+                          </th>
+                          <th className="px-4 py-3">Charge</th>
+                          <th className="px-4 py-3">Type</th>
+                          <th className="px-4 py-3">Created</th>
+                          <th className="px-4 py-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dueCharges.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">
+                              All settled — no outstanding commission. 🎉
+                            </td>
+                          </tr>
+                        )}
+                        {dueCharges.map((charge) => (
+                          <tr key={charge.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${charge.description}`}
+                                checked={selectedCommissionIds.includes(charge.id)}
+                                onChange={() => toggleCharge(charge.id)}
+                              />
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-[#0A1628]">{charge.description}</p>
+                              <p className="font-mono text-[11px] text-slate-400">
+                                {charge.periodKey}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 text-xs capitalize text-slate-600">
+                              {charge.type.replace('_', ' ')}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                              {new Date(charge.createdAt).toLocaleDateString()}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-sm font-semibold tabular-nums text-[#0A1628]">
+                              {formatMoney(charge.amountCents, charge.currency || currency)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {dueCharges.length > 0 && (
+                    <div className="flex flex-wrap items-end gap-3 border-t border-slate-200 bg-slate-50 p-5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Payment method
+                        </label>
+                        <select
+                          value={commissionMethod}
+                          onChange={(e) => setCommissionMethod(e.target.value)}
+                          className="mt-1 h-10 w-44 rounded-lg border border-slate-200 bg-white px-2.5 text-sm capitalize"
+                        >
+                          {methods.map((method) => (
+                            <option key={method} value={method}>
+                              {method.replace('_', ' ')}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="min-w-48 flex-1">
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Reference / note (optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={commissionReference}
+                          onChange={(e) => setCommissionReference(e.target.value)}
+                          placeholder="Transaction ID or note"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={selectedCommissionIds.length === 0}
+                        onClick={async () => {
+                          const res = await runMutation<{ message?: string }>({
+                            action: 'request_commission_payment',
+                            chargeIds: selectedCommissionIds,
+                            paymentMethod: commissionMethod,
+                            paymentReference: commissionReference,
+                          });
+                          if (res) {
+                            setSelectedCommissionIds([]);
+                            setCommissionReference('');
+                          }
+                        }}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A] disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="size-3.5" />
+                        <span>
+                          Declare Payment
+                          {selectedTotal > 0 ? ` (${formatMoney(selectedTotal, currency)})` : ''}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Settlements &amp; History
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          `commission-${payload.provider.id}`,
+                          [
+                            { header: 'Description', value: (c) => c.description },
+                            { header: 'Type', value: (c) => c.type },
+                            { header: 'Period', value: (c) => c.periodKey },
+                            { header: 'Amount', value: (c) => (c.amountCents / 100).toFixed(2) },
+                            { header: 'Currency', value: (c) => c.currency },
+                            { header: 'Status', value: (c) => c.status },
+                            { header: 'Method', value: (c) => c.paymentMethod ?? '' },
+                            { header: 'Created', value: (c) => c.createdAt },
+                            { header: 'Settled', value: (c) => c.settledAt ?? '' },
+                          ],
+                          charges
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> Export CSV
+                    </button>
+                  </div>
+                  <div className="max-h-80 overflow-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3">Charge</th>
+                          <th className="px-4 py-3">Amount</th>
+                          <th className="px-4 py-3">Method</th>
+                          <th className="px-4 py-3">Declared</th>
+                          <th className="px-4 py-3 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {history.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">
+                              No settlement history yet.
+                            </td>
+                          </tr>
+                        )}
+                        {history.map((charge) => (
+                          <tr key={charge.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-[#0A1628]">{charge.description}</p>
+                              <p className="font-mono text-[11px] text-slate-400">
+                                {charge.periodKey}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums">
+                              {formatMoney(charge.amountCents, charge.currency || currency)}
+                            </td>
+                            <td className="px-4 py-3 text-xs capitalize text-slate-600">
+                              {(charge.paymentMethod ?? '—').replace('_', ' ')}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                              {charge.paidAt ? new Date(charge.paidAt).toLocaleDateString() : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-right text-xs font-semibold">
+                              <span
+                                className={
+                                  charge.status === 'settled'
+                                    ? 'text-[#0D9488]'
+                                    : 'text-amber-600'
+                                }
+                              >
+                                {charge.status === 'pending_confirmation'
+                                  ? 'Awaiting admin'
+                                  : charge.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            );
+          })()}
+
           {activeTab === 'services' && (
             <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
               <section className="rounded-xl border border-slate-200 bg-white p-6">
                 <h2 className="text-base font-semibold text-[#0A1628]">
-                  Service Catalog &amp; Charges ({currency})
+                  Service Catalog &amp; Charges ({currency} provider currency)
                 </h2>
                 <div className="mt-4 divide-y divide-slate-100">
                   {payload.provider.services.map((srv) => (
@@ -1209,7 +1560,7 @@ export default function ProfessionalDashboardPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600">
-                      Price ({currency})
+                      Price ({currency} provider currency)
                     </label>
                     <input
                       type="number"
@@ -1408,6 +1759,15 @@ export default function ProfessionalDashboardPage() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {activeTab === 'security' && (
+            <div className="mx-auto max-w-3xl">
+              <AccountSecurity />
+              <p className="mt-3 text-center text-xs text-slate-500">
+                Password and two-step authentication changes apply the next time you sign in.
+              </p>
             </div>
           )}
 
@@ -1823,7 +2183,7 @@ export default function ProfessionalDashboardPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600">
-                  Charge ({currency})
+                  Charge ({currency} provider currency)
                 </label>
                 <input
                   type="number"

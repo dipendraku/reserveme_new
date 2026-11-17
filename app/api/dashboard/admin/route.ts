@@ -1,27 +1,95 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { generateTemporaryPassword } from '@/lib/auth-crypto.server';
-import { sendTransactionalEmail } from '@/lib/email.server';
+import { isEmailConfigured, sendBulkEmails, sendTransactionalEmail } from '@/lib/email.server';
+import { getSmtpPublicConfig, verifySmtpConnection } from '@/lib/mailer.server';
+import { sendCommissionReminders } from '@/lib/notifications.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus } from '@/lib/supabase.server';
 import {
+  appendAuditLog,
   buildSevenDaySeries,
   bumpStoreVersion,
+  ensureAllMonthlyCommissionCharges,
   ensureProfessionalProfileForUser,
+  getCommissionConfig,
+  getCommissionOverview,
   getStore,
   recomputeProviderRatings,
   resolveSessionUser,
   setUserPassword,
+  settleAllProviderCharges,
+  settleCommissionCharge,
   syncProfessionalToSupabase,
   syncUserToSupabase,
   updateBookingStatus,
+  updateProviderSubscriptionStatus,
+  upsertCommissionConfig,
 } from '@/lib/store.server';
-import type { BookingStatus, UserAccount, UserRole } from '@/lib/types';
+import type {
+  AdminServiceSummary,
+  BookingStatus,
+  CommissionModel,
+  SubscriptionStatus,
+  UserAccount,
+  UserRole,
+} from '@/lib/types';
 
-async function getSessionActor() {
+async function getSessionActor(): Promise<UserAccount | null> {
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
-  const roleCookie = cookieStore.get('reserveme_role')?.value as UserRole | undefined;
-  return resolveSessionUser(uid, roleCookie ?? 'admin');
+  if (!uid) return null;
+
+  const user = getStore().users.find((account) => account.id === uid);
+  if (!user || user.suspended) return null;
+  return user;
+}
+
+/** Platform settings safe to send to the browser (SMTP password removed). */
+function getPublicSettings() {
+  const store = getStore();
+  return {
+    ...store.settings,
+    smtp: { ...store.settings.smtp, password: '' },
+  };
+}
+
+function audit(
+  actor: UserAccount,
+  request: Request,
+  action: string,
+  entity: string,
+  entityId: string,
+  summary: string
+): void {
+  appendAuditLog({
+    actorId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action,
+    entity,
+    entityId,
+    summary,
+    ip: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '',
+    userAgent: request.headers.get('user-agent') || '',
+  });
+}
+
+function buildServicesSummary(): AdminServiceSummary[] {
+  const store = getStore();
+  const currency = store.settings.defaultCurrency || 'USD';
+  return store.professionals.flatMap((pro) =>
+    pro.services.map((service) => ({
+      id: service.id,
+      providerId: pro.id,
+      providerName: pro.businessName,
+      name: service.name,
+      category: service.category,
+      durationMin: service.durationMin,
+      priceCents: service.priceCents,
+      active: service.active,
+      currency: pro.currency || currency,
+    }))
+  );
 }
 
 export async function GET() {
@@ -71,7 +139,16 @@ export async function GET() {
       emailLogs: store.emailLogs,
       whatsappLogs: store.whatsappLogs,
       localAddresses: store.settings.localAddresses,
-      settings: store.settings,
+      settings: getPublicSettings(),
+      smtpStatus: getSmtpPublicConfig(),
+      services: buildServicesSummary(),
+      subscriptionPlans: store.subscriptionPlans,
+      providerSubscriptions: store.providerSubscriptions,
+      auditLogs: store.auditLogs,
+      commissionConfigs: store.commissionConfigs,
+      commissionCharges: store.commissionCharges,
+      commissionOverview: getCommissionOverview(),
+      commissionPaymentMethods: store.settings.availablePaymentMethods,
       meta: { queryMs: Math.max(1, Math.round(performance.now() - startedAt)) },
     },
     { headers: { 'Cache-Control': 'no-store' } }
@@ -80,7 +157,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const actor = await getSessionActor();
-  if (actor.role !== 'admin') {
+  if (!actor || actor.role !== 'admin') {
     return NextResponse.json(
       {
         error:
@@ -108,7 +185,22 @@ export async function POST(request: Request) {
       | 'add_local_address'
       | 'remove_local_address'
       | 'update_settings'
-      | 'send_test_email';
+      | 'send_test_email'
+      | 'update_smtp_settings'
+      | 'test_smtp_connection'
+      | 'send_marketing_email'
+      | 'admin_toggle_service'
+      | 'admin_delete_service'
+      | 'update_subscription_status'
+      | 'add_served_country'
+      | 'update_served_country'
+      | 'remove_served_country'
+      | 'set_default_country'
+      | 'update_units'
+      | 'update_commission_config'
+      | 'mark_commission_settled'
+      | 'settle_all_provider_commission'
+      | 'send_commission_reminders';
     providerId?: string;
     verified?: boolean;
     userId?: string;
@@ -137,6 +229,37 @@ export async function POST(request: Request) {
     status?: BookingStatus;
     reviewId?: string;
     reviewStatus?: 'published' | 'flagged';
+    serviceId?: string;
+    serviceActive?: boolean;
+    subscriptionId?: string;
+    subscriptionStatus?: SubscriptionStatus;
+    countryCode?: string;
+    countryName?: string;
+    countryCurrency?: string;
+    countryCurrencySymbol?: string;
+    countryDialCode?: string;
+    countryTimezone?: string;
+    countryTaxPercent?: number;
+    countryPlatformFeeCents?: number;
+    countryEnabled?: boolean;
+    distanceUnit?: 'km' | 'mi';
+    timeFormat?: '12h' | '24h';
+    currencyDisplay?: 'symbol' | 'code';
+    commissionModel?: CommissionModel;
+    commissionPercentBps?: number;
+    commissionPerReservationFeeCents?: number;
+    commissionMonthlyFeeCents?: number;
+    commissionActive?: boolean;
+    commissionCurrency?: string;
+    // Short-form aliases accepted from the admin commission editor.
+    model?: CommissionModel;
+    percentBps?: number;
+    perReservationFeeCents?: number;
+    monthlyFeeCents?: number;
+    active?: boolean;
+    chargeId?: string;
+    chargeIds?: string[];
+    commissionPaymentMethod?: string;
     taxPercent?: number;
     bookingLeadHours?: number;
     emailRemindersEnabled?: boolean;
@@ -149,6 +272,24 @@ export async function POST(request: Request) {
     defaultPlatformFeeCents?: number;
     maxGalleryImagesPerPro?: number;
     availablePaymentMethods?: string[];
+    smtpEnabled?: boolean;
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    smtpUsername?: string;
+    smtpPassword?: string;
+    smtpFromName?: string;
+    smtpFromEmail?: string;
+    smtpReplyTo?: string;
+    smtpClearPassword?: boolean;
+    marketingSubject?: string;
+    marketingMessage?: string;
+    marketingAudience?: 'customers' | 'professionals' | 'all';
+    twoFactorPolicy?: {
+      enabled?: boolean;
+      methods?: { email?: boolean; authenticator?: boolean };
+      requireFor?: { admin?: boolean; professional?: boolean; customer?: boolean };
+    };
   };
 
   if (body.action === 'verify_provider' && body.providerId) {
@@ -157,6 +298,14 @@ export async function POST(request: Request) {
     pro.verified = body.verified !== undefined ? body.verified : !pro.verified;
     bumpStoreVersion();
     void syncProfessionalToSupabase(pro);
+    audit(
+      actor,
+      request,
+      'verify_provider',
+      'provider',
+      pro.id,
+      pro.verified ? `Verified ${pro.businessName}` : `Removed verification from ${pro.businessName}`
+    );
     return NextResponse.json({
       professional: pro,
       message: pro.verified ? 'Professional verified.' : 'Verification removed.',
@@ -169,6 +318,16 @@ export async function POST(request: Request) {
     pro.bookingEnabled = !pro.bookingEnabled;
     bumpStoreVersion();
     void syncProfessionalToSupabase(pro);
+    audit(
+      actor,
+      request,
+      'toggle_provider_booking',
+      'provider',
+      pro.id,
+      pro.bookingEnabled
+        ? `Enabled bookings for ${pro.businessName}`
+        : `Paused bookings for ${pro.businessName}`
+    );
     return NextResponse.json({ professional: pro });
   }
 
@@ -202,6 +361,14 @@ export async function POST(request: Request) {
 
     bumpStoreVersion();
     void syncProfessionalToSupabase(pro);
+    audit(
+      actor,
+      request,
+      'update_provider_config',
+      'provider',
+      pro.id,
+      `Updated config for ${pro.businessName}`
+    );
     return NextResponse.json({
       professional: pro,
       message: `Updated billing, currency (${pro.currency}), payment methods & gallery rules for ${pro.businessName}.`,
@@ -259,6 +426,16 @@ export async function POST(request: Request) {
 
     bumpStoreVersion();
     void syncUserToSupabase(target);
+    audit(
+      actor,
+      request,
+      'update_user',
+      'user',
+      target.id,
+      previousRole !== target.role
+        ? `Updated ${target.name} (role ${previousRole} → ${target.role})`
+        : `Updated account details for ${target.name}`
+    );
 
     return NextResponse.json({
       user: target,
@@ -305,6 +482,14 @@ export async function POST(request: Request) {
 
     bumpStoreVersion();
     void syncUserToSupabase(target);
+    audit(
+      actor,
+      request,
+      'update_user_role',
+      'user',
+      target.id,
+      `Changed role for ${target.name} (${previousRole} → ${body.role})`
+    );
 
     return NextResponse.json({
       user: target,
@@ -322,6 +507,14 @@ export async function POST(request: Request) {
     target.suspended = !target.suspended;
     bumpStoreVersion();
     void syncUserToSupabase(target);
+    audit(
+      actor,
+      request,
+      'toggle_user_suspend',
+      'user',
+      target.id,
+      target.suspended ? `Suspended ${target.name}` : `Restored ${target.name}`
+    );
     return NextResponse.json({
       user: target,
       message: target.suspended ? 'Account suspended.' : 'Account restored.',
@@ -420,6 +613,15 @@ export async function POST(request: Request) {
       });
     }
 
+    audit(
+      actor,
+      request,
+      body.action === 'create_professional_login' ? 'create_professional_login' : 'create_user',
+      'user',
+      newUser.id,
+      `Created ${role} account for ${newUser.email}`
+    );
+
     return NextResponse.json(
       {
         user: newUser,
@@ -442,19 +644,190 @@ export async function POST(request: Request) {
 
   if (body.action === 'send_test_email') {
     const recipient = (body.email ?? actor.email).trim().toLowerCase();
+    if (!isEmailConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            'SMTP is not configured. Save SMTP settings in the Email & SMTP tab or set SMTP_* in .env.',
+          emailConfigured: false,
+        },
+        { status: 503 }
+      );
+    }
+
     const emailLog = await sendTransactionalEmail({
       to: recipient,
       recipientName: body.name || actor.name,
       subject: 'ReserveMe Transactional Email Verification',
       template: 'system_test',
-      text: `This test email confirms ReserveMe Supabase Custom Email Provider dispatch is operational for ${recipient}.`,
+      text: `This test email confirms the ReserveMe application SMTP transport is operational for ${recipient}.`,
     });
+
+    if (emailLog.deliveryStatus !== 'sent') {
+      return NextResponse.json(
+        {
+          error: emailLog.deliveryError || 'SMTP delivery failed. Check the server logs.',
+          emailSent: emailLog,
+          emailConfigured: true,
+        },
+        { status: 502 }
+      );
+    }
+
+    audit(
+      actor,
+      request,
+      'send_test_email',
+      'email',
+      recipient,
+      `Sent SMTP test email to ${recipient}`
+    );
     return NextResponse.json({ emailSent: emailLog, message: `Email dispatched to ${recipient}.` });
+  }
+
+  if (body.action === 'update_smtp_settings') {
+    const previous = store.settings.smtp;
+    const parsedPort = Number(body.smtpPort ?? previous.port ?? 587);
+
+    store.settings.smtp = {
+      enabled: body.smtpEnabled !== undefined ? Boolean(body.smtpEnabled) : previous.enabled,
+      host: (body.smtpHost ?? previous.host ?? '').trim(),
+      port: Number.isFinite(parsedPort) && parsedPort > 0 ? Math.round(parsedPort) : 587,
+      secure: body.smtpSecure !== undefined ? Boolean(body.smtpSecure) : previous.secure,
+      username: (body.smtpUsername ?? previous.username ?? '').trim(),
+      password: body.smtpClearPassword
+        ? ''
+        : (body.smtpPassword ?? '').trim() || previous.password,
+      fromName: (body.smtpFromName ?? previous.fromName ?? '').trim() || 'ReserveMe',
+      fromEmail: (body.smtpFromEmail ?? previous.fromEmail ?? '').trim(),
+      replyTo: (body.smtpReplyTo ?? previous.replyTo ?? '').trim(),
+    };
+
+    bumpStoreVersion();
+    const smtpStatus = getSmtpPublicConfig();
+    const message = store.settings.smtp.enabled
+      ? smtpStatus.configured
+        ? 'Custom SMTP settings saved and active.'
+        : 'Custom SMTP settings saved, but host/from email (or credentials) are incomplete.'
+      : 'Custom SMTP disabled. The app will use SMTP_* environment variables from .env.';
+
+    audit(
+      actor,
+      request,
+      'update_smtp_settings',
+      'settings',
+      'smtp',
+      `Updated SMTP configuration (enabled=${store.settings.smtp.enabled})`
+    );
+
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      smtpStatus,
+      message,
+    });
+  }
+
+  if (body.action === 'test_smtp_connection') {
+    const result = await verifySmtpConnection();
+    return NextResponse.json(
+      {
+        ...result,
+        smtpStatus: getSmtpPublicConfig(),
+        message: result.ok
+          ? 'SMTP connection verified successfully.'
+          : result.error || 'Unable to verify the SMTP connection.',
+      },
+      { status: result.ok ? 200 : 502 }
+    );
+  }
+
+  if (body.action === 'send_marketing_email') {
+    const subject = (body.marketingSubject ?? '').trim();
+    const messageBody = (body.marketingMessage ?? '').trim();
+    const audience = body.marketingAudience ?? 'customers';
+
+    if (!subject || !messageBody) {
+      return NextResponse.json(
+        { error: 'Marketing subject and message are required.' },
+        { status: 400 }
+      );
+    }
+    if (!['customers', 'professionals', 'all'].includes(audience)) {
+      return NextResponse.json({ error: 'Invalid marketing audience.' }, { status: 400 });
+    }
+    if (!isEmailConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            'SMTP is not configured. Save SMTP settings in the Email & SMTP tab or set SMTP_* in .env.',
+          emailConfigured: false,
+        },
+        { status: 503 }
+      );
+    }
+
+    const audienceRole =
+      audience === 'customers' ? 'customer' : audience === 'professionals' ? 'professional' : null;
+
+    const recipients = new Map<string, UserAccount>();
+    for (const user of store.users) {
+      if (user.suspended) continue;
+      if (audienceRole && user.role !== audienceRole) continue;
+      recipients.set(user.email.toLowerCase(), user);
+    }
+
+    if (recipients.size === 0) {
+      return NextResponse.json(
+        { error: 'No recipients match the selected audience.' },
+        { status: 400 }
+      );
+    }
+
+    const result = await sendBulkEmails(
+      Array.from(recipients.values()).map((user) => ({
+        to: user.email,
+        recipientName: user.name,
+        subject,
+        template: 'marketing' as const,
+        text: `Hi ${user.name},\n\n${messageBody}\n\n— The ReserveMe Team\n\nYou are receiving this email because you have a ReserveMe account.`,
+      }))
+    );
+
+    audit(
+      actor,
+      request,
+      'send_marketing_email',
+      'marketing',
+      audience,
+      `Marketing email "${subject}" sent to ${result.sent}/${recipients.size} ${audience}`
+    );
+
+    return NextResponse.json(
+      {
+        sent: result.sent,
+        failed: result.failed,
+        skipped: result.skipped,
+        recipientCount: recipients.size,
+        message:
+          result.sent > 0
+            ? `Marketing email sent to ${result.sent} of ${recipients.size} recipient(s).`
+            : 'No marketing emails were delivered. Check your SMTP settings.',
+      },
+      { status: result.sent > 0 ? 200 : 502 }
+    );
   }
 
   if (body.action === 'update_booking_status' && body.bookingId && body.status) {
     const updated = updateBookingStatus(body.bookingId, body.status);
     if (!updated) return NextResponse.json({ error: 'Booking not found.' }, { status: 404 });
+    audit(
+      actor,
+      request,
+      'update_booking_status',
+      'booking',
+      updated.id,
+      `Set booking ${updated.id} status to ${body.status}`
+    );
     return NextResponse.json({ booking: updated });
   }
 
@@ -464,6 +837,14 @@ export async function POST(request: Request) {
     review.status = body.reviewStatus;
     recomputeProviderRatings(review.providerId);
     bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'moderate_review',
+      'review',
+      review.id,
+      `Marked review ${review.id} as ${body.reviewStatus}`
+    );
     return NextResponse.json({ review });
   }
 
@@ -473,12 +854,21 @@ export async function POST(request: Request) {
       store.settings.categories.push(cat);
       bumpStoreVersion();
     }
+    audit(actor, request, 'add_category', 'category', cat, `Added category "${cat}"`);
     return NextResponse.json({ categories: store.settings.categories });
   }
 
   if (body.action === 'remove_category' && body.category) {
     store.settings.categories = store.settings.categories.filter((c) => c !== body.category);
     bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'remove_category',
+      'category',
+      body.category,
+      `Removed category "${body.category}"`
+    );
     return NextResponse.json({ categories: store.settings.categories });
   }
 
@@ -510,6 +900,14 @@ export async function POST(request: Request) {
       });
       bumpStoreVersion();
     }
+    audit(
+      actor,
+      request,
+      'add_local_address',
+      'local_address',
+      `${country}/${state}/${district}/${landmark}`,
+      `Added local address ${landmark}, ${district}, ${state}`
+    );
     return NextResponse.json({
       localAddresses: store.settings.localAddresses,
       message: `Added ${landmark}, ${district}, ${state} (${country}).`,
@@ -521,6 +919,14 @@ export async function POST(request: Request) {
       (a) => a.id !== body.localAddressId
     );
     bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'remove_local_address',
+      'local_address',
+      body.localAddressId,
+      'Removed local address entry'
+    );
     return NextResponse.json({
       localAddresses: store.settings.localAddresses,
       message: 'Local address entry removed.',
@@ -551,7 +957,21 @@ export async function POST(request: Request) {
       store.settings.autoApproveProviders = body.autoApproveProviders;
     }
     if (body.defaultCurrency?.trim()) {
-      store.settings.defaultCurrency = body.defaultCurrency.trim().toUpperCase();
+      const code = body.defaultCurrency.trim().toUpperCase();
+      const servedCurrencies = new Set(
+        (store.settings.servedCountries ?? [])
+          .filter((country) => country.enabled)
+          .map((country) => country.currency)
+      );
+      if (!servedCurrencies.has(code)) {
+        return NextResponse.json(
+          {
+            error: `${code} is not a currency of any enabled served country. Add the country first in Countries to Serve.`,
+          },
+          { status: 400 }
+        );
+      }
+      store.settings.defaultCurrency = code;
     }
     if (typeof body.defaultPlatformFeeCents === 'number') {
       store.settings.defaultPlatformFeeCents = Math.max(0, Math.round(body.defaultPlatformFeeCents));
@@ -566,8 +986,447 @@ export async function POST(request: Request) {
     if (Array.isArray(body.availablePaymentMethods) && body.availablePaymentMethods.length > 0) {
       store.settings.availablePaymentMethods = body.availablePaymentMethods;
     }
+    if (body.twoFactorPolicy) {
+      const current = store.settings.twoFactorPolicy ?? {
+        enabled: false,
+        methods: { email: true, authenticator: true },
+        requireFor: { admin: false, professional: false, customer: false },
+      };
+      const next = body.twoFactorPolicy as Partial<typeof current>;
+      store.settings.twoFactorPolicy = {
+        enabled:
+          typeof next.enabled === 'boolean' ? next.enabled : current.enabled,
+        methods: { ...current.methods, ...(next.methods ?? {}) },
+        requireFor: { ...current.requireFor, ...(next.requireFor ?? {}) },
+      };
+      store.settings.twoStepAuthEnabled = store.settings.twoFactorPolicy.enabled;
+    }
     bumpStoreVersion();
-    return NextResponse.json({ settings: store.settings, message: 'Platform settings saved.' });
+    audit(actor, request, 'update_settings', 'settings', 'global', 'Updated platform settings');
+    return NextResponse.json({ settings: getPublicSettings(), message: 'Platform settings saved.' });
+  }
+
+  if (body.action === 'admin_toggle_service' && body.serviceId) {
+    const owner = store.professionals.find((p) =>
+      p.services.some((s) => s.id === body.serviceId)
+    );
+    const service = owner?.services.find((s) => s.id === body.serviceId);
+    if (!owner || !service) {
+      return NextResponse.json({ error: 'Service not found.' }, { status: 404 });
+    }
+    service.active = body.serviceActive !== undefined ? body.serviceActive : !service.active;
+    recomputeProviderRatings(owner.id);
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(owner);
+    audit(
+      actor,
+      request,
+      'admin_toggle_service',
+      'service',
+      service.id,
+      `${service.active ? 'Activated' : 'Deactivated'} service "${service.name}" (${owner.businessName})`
+    );
+    return NextResponse.json({
+      service: buildServicesSummary().find((s) => s.id === service.id) ?? null,
+      message: `Service ${service.active ? 'activated' : 'deactivated'}.`,
+    });
+  }
+
+  if (body.action === 'admin_delete_service' && body.serviceId) {
+    const owner = store.professionals.find((p) =>
+      p.services.some((s) => s.id === body.serviceId)
+    );
+    const service = owner?.services.find((s) => s.id === body.serviceId);
+    if (!owner || !service) {
+      return NextResponse.json({ error: 'Service not found.' }, { status: 404 });
+    }
+    owner.services = owner.services.filter((s) => s.id !== body.serviceId);
+    recomputeProviderRatings(owner.id);
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(owner);
+    audit(
+      actor,
+      request,
+      'admin_delete_service',
+      'service',
+      service.id,
+      `Deleted service "${service.name}" from ${owner.businessName}`
+    );
+    return NextResponse.json({ deleted: true, message: 'Service deleted.' });
+  }
+
+  if (body.action === 'update_subscription_status' && body.subscriptionId && body.subscriptionStatus) {
+    const allowed: SubscriptionStatus[] = ['active', 'expired', 'cancelled', 'suspended'];
+    if (!allowed.includes(body.subscriptionStatus)) {
+      return NextResponse.json({ error: 'Invalid subscription status.' }, { status: 400 });
+    }
+    const subscription = updateProviderSubscriptionStatus(
+      body.subscriptionId,
+      body.subscriptionStatus
+    );
+    if (!subscription) {
+      return NextResponse.json({ error: 'Subscription not found.' }, { status: 404 });
+    }
+    audit(
+      actor,
+      request,
+      'update_subscription_status',
+      'subscription',
+      subscription.id,
+      `Set ${subscription.providerBusinessName} subscription to ${body.subscriptionStatus}`
+    );
+    return NextResponse.json({ subscription, message: 'Subscription status updated.' });
+  }
+
+  // ---- Countries to Serve -------------------------------------------------
+  if (body.action === 'add_served_country') {
+    const code = (body.countryCode ?? '').trim().toUpperCase();
+    const name = (body.countryName ?? '').trim();
+    const currency = (body.countryCurrency ?? '').trim().toUpperCase();
+
+    if (!/^[A-Z]{2}$/.test(code)) {
+      return NextResponse.json(
+        { error: 'Country code must be a 2-letter ISO code (e.g. IN, NP).' },
+        { status: 400 }
+      );
+    }
+    if (!name) {
+      return NextResponse.json({ error: 'Country name is required.' }, { status: 400 });
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json(
+        { error: 'Currency must be a 3-letter ISO code (e.g. INR, NPR).' },
+        { status: 400 }
+      );
+    }
+    if (store.settings.servedCountries.some((c) => c.code === code)) {
+      return NextResponse.json(
+        { error: `${name} (${code}) is already in the served country list.` },
+        { status: 409 }
+      );
+    }
+
+    const newCountry = {
+      code,
+      name,
+      currency,
+      currencySymbol: (body.countryCurrencySymbol ?? '').trim() || currency,
+      dialCode: (body.countryDialCode ?? '').trim(),
+      timezone: (body.countryTimezone ?? '').trim() || 'UTC',
+      taxPercent:
+        typeof body.countryTaxPercent === 'number' && Number.isFinite(body.countryTaxPercent)
+          ? Math.max(0, body.countryTaxPercent)
+          : store.settings.taxPercent,
+      platformFeeCents:
+        typeof body.countryPlatformFeeCents === 'number' &&
+        Number.isFinite(body.countryPlatformFeeCents)
+          ? Math.max(0, Math.round(body.countryPlatformFeeCents))
+          : store.settings.defaultPlatformFeeCents,
+      enabled: body.countryEnabled !== false,
+      isDefault: false,
+    };
+
+    store.settings.servedCountries.push(newCountry);
+
+    // Keep the supported-currency list in sync so the new market is usable.
+    if (!store.settings.supportedCurrencies.includes(currency)) {
+      store.settings.supportedCurrencies.push(currency);
+    }
+
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'add_served_country',
+      'country',
+      code,
+      `Added ${name} (${currency}) to served countries`
+    );
+    return NextResponse.json(
+      {
+        servedCountries: store.settings.servedCountries,
+        message: `${name} added. Registration and currency (${currency}) are now available.`,
+      },
+      { status: 201 }
+    );
+  }
+
+  if (body.action === 'update_served_country' && body.countryCode) {
+    const code = body.countryCode.trim().toUpperCase();
+    const country = store.settings.servedCountries.find((c) => c.code === code);
+    if (!country) {
+      return NextResponse.json({ error: 'Country not found.' }, { status: 404 });
+    }
+
+    if (body.countryName?.trim()) country.name = body.countryName.trim();
+    if (body.countryCurrency?.trim()) {
+      country.currency = body.countryCurrency.trim().toUpperCase();
+      if (!store.settings.supportedCurrencies.includes(country.currency)) {
+        store.settings.supportedCurrencies.push(country.currency);
+      }
+    }
+    if (body.countryCurrencySymbol !== undefined) {
+      country.currencySymbol = body.countryCurrencySymbol.trim();
+    }
+    if (body.countryDialCode !== undefined) country.dialCode = body.countryDialCode.trim();
+    if (body.countryTimezone !== undefined) country.timezone = body.countryTimezone.trim();
+    if (typeof body.countryTaxPercent === 'number' && Number.isFinite(body.countryTaxPercent)) {
+      country.taxPercent = Math.max(0, body.countryTaxPercent);
+    }
+    if (
+      typeof body.countryPlatformFeeCents === 'number' &&
+      Number.isFinite(body.countryPlatformFeeCents)
+    ) {
+      country.platformFeeCents = Math.max(0, Math.round(body.countryPlatformFeeCents));
+    }
+    if (typeof body.countryEnabled === 'boolean') {
+      if (!body.countryEnabled && country.isDefault) {
+        return NextResponse.json(
+          { error: 'The default country cannot be disabled. Set another country as default first.' },
+          { status: 400 }
+        );
+      }
+      country.enabled = body.countryEnabled;
+    }
+
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'update_served_country',
+      'country',
+      code,
+      `Updated ${country.name} market settings`
+    );
+    return NextResponse.json({
+      servedCountries: store.settings.servedCountries,
+      message: `${country.name} settings saved.`,
+    });
+  }
+
+  if (body.action === 'remove_served_country' && body.countryCode) {
+    const code = body.countryCode.trim().toUpperCase();
+    const country = store.settings.servedCountries.find((c) => c.code === code);
+    if (!country) {
+      return NextResponse.json({ error: 'Country not found.' }, { status: 404 });
+    }
+    if (country.isDefault) {
+      return NextResponse.json(
+        { error: 'Set another country as default before removing the default country.' },
+        { status: 400 }
+      );
+    }
+
+    store.settings.servedCountries = store.settings.servedCountries.filter(
+      (c) => c.code !== code
+    );
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'remove_served_country',
+      'country',
+      code,
+      `Removed ${country.name} from served countries`
+    );
+    return NextResponse.json({
+      servedCountries: store.settings.servedCountries,
+      message: `${country.name} removed. New registrations from this country are blocked.`,
+    });
+  }
+
+  if (body.action === 'set_default_country' && body.countryCode) {
+    const code = body.countryCode.trim().toUpperCase();
+    const country = store.settings.servedCountries.find((c) => c.code === code);
+    if (!country) {
+      return NextResponse.json({ error: 'Country not found.' }, { status: 404 });
+    }
+
+    store.settings.servedCountries.forEach((c) => {
+      c.isDefault = c.code === code;
+      if (c.code === code) c.enabled = true;
+    });
+    store.settings.defaultCurrency = country.currency;
+
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'set_default_country',
+      'country',
+      code,
+      `Set ${country.name} as the default market`
+    );
+    return NextResponse.json({
+      servedCountries: store.settings.servedCountries,
+      message: `${country.name} is now the default market (${country.currency}).`,
+    });
+  }
+
+  if (body.action === 'update_units') {
+    if (body.distanceUnit === 'km' || body.distanceUnit === 'mi') {
+      store.settings.units.distanceUnit = body.distanceUnit;
+    }
+    if (body.timeFormat === '12h' || body.timeFormat === '24h') {
+      store.settings.units.timeFormat = body.timeFormat;
+    }
+    if (body.currencyDisplay === 'symbol' || body.currencyDisplay === 'code') {
+      store.settings.units.currencyDisplay = body.currencyDisplay;
+    }
+    bumpStoreVersion();
+    audit(actor, request, 'update_units', 'settings', 'units', 'Updated unit preferences');
+    return NextResponse.json({
+      units: store.settings.units,
+      message: 'Unit preferences saved.',
+    });
+  }
+
+  if (body.action === 'update_commission_config' && body.providerId) {
+    const provider = store.professionals.find((p) => p.id === body.providerId);
+    if (!provider) {
+      return NextResponse.json({ error: 'Provider not found.' }, { status: 404 });
+    }
+
+    const model: CommissionModel =
+      (body.model ?? body.commissionModel) === 'monthly_rental' ? 'monthly_rental' : 'per_reservation';
+    const percentBps = Math.max(
+      0,
+      Math.round(body.percentBps ?? body.commissionPercentBps ?? 0)
+    );
+    const flatFeeCents = Math.max(
+      0,
+      Math.round(body.perReservationFeeCents ?? body.commissionPerReservationFeeCents ?? 0)
+    );
+    const monthlyFeeCents = Math.max(
+      0,
+      Math.round(body.monthlyFeeCents ?? body.commissionMonthlyFeeCents ?? 0)
+    );
+
+    if (model === 'per_reservation' && percentBps === 0 && flatFeeCents === 0) {
+      return NextResponse.json(
+        { error: 'Set a commission percentage or a flat per-reservation fee.' },
+        { status: 400 }
+      );
+    }
+    if (model === 'monthly_rental' && monthlyFeeCents === 0) {
+      return NextResponse.json(
+        { error: 'Set the monthly rental amount for this provider.' },
+        { status: 400 }
+      );
+    }
+
+    const config = upsertCommissionConfig(provider.id, {
+      model,
+      percentBps,
+      perReservationFeeCents: flatFeeCents,
+      monthlyFeeCents,
+      currency: (
+        body.currency ||
+        body.commissionCurrency ||
+        provider.currency ||
+        store.settings.defaultCurrency
+      ).toUpperCase(),
+      active: (body.active ?? body.commissionActive) !== false,
+    });
+
+    // Create this month's rental invoice immediately when switching to monthly.
+    if (config?.model === 'monthly_rental' && config.active) {
+      ensureAllMonthlyCommissionCharges();
+    }
+
+    audit(
+      actor,
+      request,
+      'update_commission_config',
+      'provider_commission',
+      provider.id,
+      model === 'monthly_rental'
+        ? `Set monthly rental ${(config?.monthlyFeeCents ?? 0) / 100} ${config?.currency} for ${provider.businessName}`
+        : `Set ${(percentBps / 100).toFixed(2)}% per-reservation commission for ${provider.businessName}`
+    );
+
+    return NextResponse.json({
+      commissionConfig: getCommissionConfig(provider.id),
+      commissionOverview: getCommissionOverview(),
+      message: `Commission setup saved for ${provider.businessName}.`,
+    });
+  }
+
+  if (body.action === 'mark_commission_settled' && (body.chargeId || body.chargeIds?.length)) {
+    const ids = body.chargeId ? [body.chargeId] : body.chargeIds ?? [];
+    let settled = 0;
+
+    for (const id of ids) {
+      const charge = settleCommissionCharge(id, {
+        paymentMethod: body.commissionPaymentMethod,
+        settledBy: actor.name,
+      });
+      if (charge) settled += 1;
+    }
+
+    if (settled === 0) {
+      return NextResponse.json({ error: 'No matching commission charges found.' }, { status: 404 });
+    }
+
+    audit(
+      actor,
+      request,
+      'mark_commission_settled',
+      'provider_commission',
+      ids.join(','),
+      `Marked ${settled} commission charge(s) as settled`
+    );
+
+    return NextResponse.json({
+      settled,
+      commissionCharges: store.commissionCharges,
+      commissionOverview: getCommissionOverview(),
+      message: `${settled} commission charge(s) marked as settled.`,
+    });
+  }
+
+  if (body.action === 'settle_all_provider_commission' && body.providerId) {
+    const provider = store.professionals.find((p) => p.id === body.providerId);
+    if (!provider) {
+      return NextResponse.json({ error: 'Provider not found.' }, { status: 404 });
+    }
+    const count = settleAllProviderCharges(provider.id, {
+      paymentMethod: body.commissionPaymentMethod,
+      settledBy: actor.name,
+    });
+    audit(
+      actor,
+      request,
+      'settle_all_provider_commission',
+      'provider_commission',
+      provider.id,
+      `Settled ${count} commission charge(s) for ${provider.businessName}`
+    );
+    return NextResponse.json({
+      settled: count,
+      commissionCharges: store.commissionCharges,
+      commissionOverview: getCommissionOverview(),
+      message: `${count} charge(s) settled for ${provider.businessName}.`,
+    });
+  }
+
+  if (body.action === 'send_commission_reminders') {
+    const result = await sendCommissionReminders();
+    audit(
+      actor,
+      request,
+      'send_commission_reminders',
+      'provider_commission',
+      'all',
+      `Sent ${result.sent} commission due reminder(s)`
+    );
+    return NextResponse.json({
+      ...result,
+      message:
+        result.sent > 0
+          ? `Reminder sent to ${result.sent} provider(s) with outstanding commission.`
+          : 'No providers have outstanding commission right now.',
+    });
   }
 
   return NextResponse.json({ error: 'Unsupported admin action.' }, { status: 400 });

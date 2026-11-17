@@ -22,6 +22,7 @@ export async function GET(request: Request) {
   const maxRadius = radiusParam ? Number(radiusParam) : null;
 
   const store = getStore();
+  const distanceUnit = store.settings.units?.distanceUnit ?? 'km';
   const etag = `W/"pros-v${store.version}-${q}-${category}-${country}-${state}-${district}-${landmark}-${sort}-${onlyBookable}-${maxRadius ?? 'all'}"`;
 
   if (request.headers.get('if-none-match') === etag) {
@@ -30,11 +31,15 @@ export async function GET(request: Request) {
 
   let items = store.professionals.map((pro) => {
     const activeServices = pro.services.filter((s) => s.active);
-    const distanceMiles = haversineMiles(userLat, userLng, pro.latitude, pro.longitude);
+      const distanceMiles = haversineMiles(userLat, userLng, pro.latitude, pro.longitude);
     return {
       ...pro,
       services: activeServices,
       distanceMiles,
+      distance:
+        distanceUnit === 'km'
+          ? Math.round(distanceMiles * 1.60934 * 10) / 10
+          : distanceMiles,
     };
   });
 
@@ -110,6 +115,7 @@ export async function GET(request: Request) {
     {
       professionals: items,
       categories: store.settings.categories,
+      distanceUnit,
       localAddresses: store.settings.localAddresses,
       defaultCurrency: store.settings.defaultCurrency,
       total: items.length,

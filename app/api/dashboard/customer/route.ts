@@ -69,6 +69,7 @@ export async function GET() {
       savedProfessionals,
       pendingReviewBookings,
       reviews: myReviews,
+      defaultCurrency: store.settings.defaultCurrency,
       meta: { queryMs: Math.max(1, Math.round(performance.now() - startedAt)) },
     },
     { headers: { 'Cache-Control': 'no-store' } }

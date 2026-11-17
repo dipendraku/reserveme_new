@@ -19,8 +19,10 @@ import {
   Wallet,
 } from 'lucide-react';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
+import { AccountSecurity } from '@/components/security/account-security';
 import { fastFetch, mutateApi } from '@/lib/api-client';
-import { formatDateLabel, formatMoney, formatTime12h } from '@/lib/format';
+import { makeMoneyFormatter } from '@/lib/currency';
+import { formatDateLabel, formatTime12h } from '@/lib/format';
 import type {
   BookingRecord,
   ProfessionalProfile,
@@ -46,6 +48,8 @@ interface CustomerPayload {
   savedProfessionals: ProfessionalProfile[];
   pendingReviewBookings: BookingRecord[];
   reviews: ReviewRecord[];
+  /** Platform default currency — every dashboard figure is shown in this currency. */
+  defaultCurrency: string;
 }
 
 export default function CustomerDashboardPage() {
@@ -54,6 +58,9 @@ export default function CustomerDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Every money figure is rendered in the platform default currency.
+  const displayCurrency = payload?.defaultCurrency || 'USD';
+  const formatMoney = useMemo(() => makeMoneyFormatter(displayCurrency), [displayCurrency]);
 
   const [bookingFilter, setBookingFilter] = useState<'all' | 'upcoming' | 'completed' | 'cancelled'>('all');
   const [rescheduleTarget, setRescheduleTarget] = useState<BookingRecord | null>(null);
@@ -1240,6 +1247,10 @@ export default function CustomerDashboardPage() {
                   <span>Update Password</span>
                 </button>
               </form>
+
+              <div className="lg:col-span-2">
+                <AccountSecurity />
+              </div>
             </div>
           )}
         </>

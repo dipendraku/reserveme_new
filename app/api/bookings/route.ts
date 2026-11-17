@@ -8,6 +8,7 @@ import {
   computeAvailableSlots,
   computeBookingTotals,
   getStore,
+  resolveCountryPricing,
   resolveSessionUser,
   syncBookingToSupabase,
   updateBookingStatus,
@@ -98,12 +99,14 @@ export async function POST(request: Request) {
       quantity: 1,
     },
   ];
+  // Country-aware pricing: use the provider's market for currency, tax and flat fee.
+  const marketPricing = resolveCountryPricing(provider.country || sessionUser.countryCode);
   const platformFeeCents =
     typeof provider.platformFeeCents === 'number'
       ? provider.platformFeeCents
-      : store.settings.defaultPlatformFeeCents;
-  const totals = computeBookingTotals(lineItems, platformFeeCents, store.settings.taxPercent);
-  const currency = provider.currency || store.settings.defaultCurrency || 'USD';
+      : marketPricing.platformFeeCents;
+  const totals = computeBookingTotals(lineItems, platformFeeCents, marketPricing.taxPercent);
+  const currency = provider.currency || marketPricing.currency || store.settings.defaultCurrency || 'USD';
 
   let paymentStatus: 'paid' | 'unpaid' = chosenMethod === 'card' || chosenMethod === 'apple_pay' || chosenMethod === 'upi' ? 'paid' : 'unpaid';
 

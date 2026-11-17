@@ -3,20 +3,42 @@ import { NextResponse } from 'next/server';
 import { notifyNextQueuedCustomer } from '@/lib/notifications.server';
 import {
   addServiceToProvider,
+  appendAuditLog,
   buildSevenDaySeries,
   bumpStoreVersion,
   chargeCustomerWallet,
   computeBookingTotals,
   findProfessionalByUserId,
+  getCommissionConfig,
+  getCommissionTotals,
+  getProviderCommissionCharges,
   getProviderCrmClients,
   getStore,
+  recordReservationCommission,
   recomputeProviderRatings,
+  requestCommissionPayment,
   resolveSessionUser,
   syncBookingToSupabase,
   syncProfessionalToSupabase,
   updateBookingStatus,
 } from '@/lib/store.server';
 import type { BookingStatus, WeeklySlot } from '@/lib/types';
+
+function auditCommissionRequest(
+  provider: { id: string; businessName: string },
+  amountCents: number,
+  paymentMethod: string
+): void {
+  appendAuditLog({
+    actorId: provider.id,
+    actorName: provider.businessName,
+    actorRole: 'professional',
+    action: 'commission_payment_declared',
+    entity: 'provider_commission',
+    entityId: provider.id,
+    summary: `Declared ${(amountCents / 100).toFixed(2)} payment via ${paymentMethod} awaiting confirmation`,
+  });
+}
 
 async function getActiveProfessional() {
   const cookieStore = await cookies();
@@ -80,10 +102,17 @@ export async function GET() {
       reviews,
       categories: store.settings.categories,
       localAddresses: store.settings.localAddresses,
+      defaultCurrency: store.settings.defaultCurrency,
       pricingConfig: {
         taxPercent: store.settings.taxPercent,
         defaultPlatformFeeCents: store.settings.defaultPlatformFeeCents,
         maxGalleryImagesPerPro: store.settings.maxGalleryImagesPerPro,
+      },
+      commission: {
+        config: getCommissionConfig(provider.id),
+        charges: getProviderCommissionCharges(provider.id),
+        totals: getCommissionTotals(getProviderCommissionCharges(provider.id)),
+        paymentMethods: store.settings.availablePaymentMethods,
       },
       meta: { queryMs: Math.max(1, Math.round(performance.now() - startedAt)) },
     },
@@ -111,7 +140,8 @@ export async function POST(request: Request) {
       | 'update_hours'
       | 'add_gallery_image'
       | 'remove_gallery_image'
-      | 'update_profile';
+      | 'update_profile'
+      | 'request_commission_payment';
     bookingId?: string;
     direction?: 'up' | 'down';
     status?: BookingStatus;
@@ -141,6 +171,8 @@ export async function POST(request: Request) {
     latitude?: number;
     longitude?: number;
     paymentMethods?: string[];
+    chargeIds?: string[];
+    paymentReference?: string;
   };
 
   if (body.action === 'toggle_booking_enabled') {
@@ -309,11 +341,18 @@ export async function POST(request: Request) {
       paymentMethod,
     });
 
+    // Platform commission is recorded when the final service payment is settled.
+    let commissionCharge = null;
+    if (updated && nextStatus === 'completed') {
+      commissionCharge = recordReservationCommission(updated);
+    }
+
     const queueNotification = await notifyNextQueuedCustomer(provider, existing.id);
 
     return NextResponse.json({
       booking: updated,
       queueNotification,
+      commissionCharge,
       message: queueNotification.notifiedBooking
         ? `Billing settled (${nextStatus}). Notified next customer ${queueNotification.notifiedBooking.customerName} (#${queueNotification.queuePosition}, ~${queueNotification.estimatedWaitMinutes}m wait) via Email & WhatsApp.`
         : `POS billing settled and status updated to ${nextStatus}.`,
@@ -324,6 +363,11 @@ export async function POST(request: Request) {
     const updated = updateBookingStatus(body.bookingId, body.status);
     if (!updated) return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
 
+    let commissionCharge = null;
+    if (body.status === 'completed') {
+      commissionCharge = recordReservationCommission(updated);
+    }
+
     let queueNotification = null;
     if (body.status === 'completed' || body.status === 'cancelled') {
       queueNotification = await notifyNextQueuedCustomer(provider, updated.id);
@@ -332,10 +376,45 @@ export async function POST(request: Request) {
     return NextResponse.json({
       booking: updated,
       queueNotification,
+      commissionCharge,
       message:
         queueNotification?.notifiedBooking
           ? `Status updated to ${body.status}. Next queued customer (${queueNotification.notifiedBooking.customerName}) notified via Email & WhatsApp.`
           : `Status updated to ${body.status}.`,
+    });
+  }
+
+  if (body.action === 'request_commission_payment') {
+    const chargeIds = Array.isArray(body.chargeIds) ? body.chargeIds : [];
+    const paymentMethod = (body.paymentMethod ?? 'wallet').trim();
+
+    if (chargeIds.length === 0) {
+      return NextResponse.json(
+        { error: 'Select at least one due commission charge to settle.' },
+        { status: 400 }
+      );
+    }
+
+    const result = requestCommissionPayment(
+      provider.id,
+      chargeIds,
+      paymentMethod,
+      body.paymentReference
+    );
+
+    if (result.updated === 0) {
+      return NextResponse.json(
+        { error: 'None of the selected charges are payable. Refresh and try again.' },
+        { status: 400 }
+      );
+    }
+
+    auditCommissionRequest(provider, result.amountCents, paymentMethod);
+
+    return NextResponse.json({
+      updated: result.updated,
+      amountCents: result.amountCents,
+      message: `Payment of ${(result.amountCents / 100).toFixed(2)} ${provider.currency || 'USD'} declared via ${paymentMethod.replace('_', ' ')}. Awaiting administrator confirmation.`,
     });
   }
 

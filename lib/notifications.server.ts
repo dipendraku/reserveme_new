@@ -1,5 +1,10 @@
 import { sendTransactionalEmail } from './email.server';
 import { appendWhatsappLog, bumpStoreVersion, getStore } from './store.server';
+import {
+  ensureAllMonthlyCommissionCharges,
+  getCommissionTotals,
+  getProviderCommissionCharges,
+} from './store.server';
 import { getSupabaseAdmin } from './supabase.server';
 import type { BookingRecord, ProfessionalProfile, WhatsappLogRecord } from './types';
 
@@ -7,6 +12,62 @@ export interface SendWhatsappInput {
   toPhone: string;
   recipientName?: string;
   message: string;
+}
+
+/**
+ * Emails every provider with outstanding (due or pending-confirmation)
+ * commission. Used by the admin "Send reminders" action and by the daily
+ * `/api/cron/commission-reminders` scheduler endpoint.
+ */
+export async function sendCommissionReminders(): Promise<{
+  sent: number;
+  skipped: number;
+  providers: Array<{ providerId: string; businessName: string; dueCents: number }>;
+}> {
+  const store = getStore();
+  ensureAllMonthlyCommissionCharges();
+
+  let sent = 0;
+  let skipped = 0;
+  const providers: Array<{ providerId: string; businessName: string; dueCents: number }> = [];
+
+  for (const provider of store.professionals) {
+    const charges = getProviderCommissionCharges(provider.id);
+    const totals = getCommissionTotals(charges);
+    const outstandingCents = totals.dueCents + totals.pendingCents;
+    if (outstandingCents <= 0) continue;
+
+    providers.push({
+      providerId: provider.id,
+      businessName: provider.businessName,
+      dueCents: outstandingCents,
+    });
+
+    if (!provider.email || !store.settings.emailRemindersEnabled) {
+      skipped += 1;
+      continue;
+    }
+
+    const listing = charges
+      .filter((charge) => charge.status !== 'settled')
+      .slice(0, 8)
+      .map(
+        (charge) =>
+          `• ${charge.description} — ${(charge.amountCents / 100).toFixed(2)} ${charge.currency} (${charge.status.replace('_', ' ')})`
+      )
+      .join('\n');
+
+    await sendTransactionalEmail({
+      to: provider.email,
+      recipientName: provider.name,
+      subject: `ReserveMe commission due: ${(outstandingCents / 100).toFixed(2)} ${provider.currency || 'USD'}`,
+      template: 'booking_updated',
+      text: `Hi ${provider.name},\n\nYour ReserveMe platform commission balance is outstanding.\n\nOutstanding total: ${(outstandingCents / 100).toFixed(2)} ${provider.currency || 'USD'}\n${listing}\n\nPlease settle from Professional Cockpit → Commission & Settlement, or contact support@reserveme.org.\n\n— ReserveMe Billing`,
+    });
+    sent += 1;
+  }
+
+  return { sent, skipped, providers };
 }
 
 export async function sendWhatsappNotification(

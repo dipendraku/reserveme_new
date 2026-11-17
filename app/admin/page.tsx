@@ -4,24 +4,40 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowUpRight,
+  BarChart3,
   Building2,
   CalendarCheck,
   Check,
+  CheckCircle2,
+  ClipboardList,
   Copy,
+  CreditCard,
+  Download,
   Edit3,
+  Gem,
+  Globe2,
   KeyRound,
+  Layers,
   LayoutDashboard,
+  LineChart,
+  ListOrdered,
   Lock,
   Mail,
   MapPin,
+  Megaphone,
   MessageCircle,
   MessageSquareWarning,
+  Percent,
   Plus,
+  Receipt,
   Search,
   Send,
+  Server,
+  Ruler,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Tags,
   Trash2,
   UserPlus,
   Users,
@@ -30,15 +46,27 @@ import {
 import { useAppSession } from '@/components/app-providers';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
 import { fastFetch, mutateApi } from '@/lib/api-client';
-import { formatDateLabel, formatMoney, formatTime12h } from '@/lib/format';
+import { AccountSecurity } from '@/components/security/account-security';
+import { downloadCsv, printTableAsPdf } from '@/lib/csv';
+import { makeMoneyFormatter } from '@/lib/currency';
+import { formatDateLabel, formatTime12h } from '@/lib/format';
 import type {
+  AdminServiceSummary,
+  AuditLogRecord,
   BookingRecord,
   BookingStatus,
+  CommissionCharge,
+  CommissionModel,
   EmailLogRecord,
   LocalAddressEntry,
   PlatformSettings,
   ProfessionalProfile,
+  ProviderCommissionConfig,
+  ProviderSubscription,
   ReviewRecord,
+  SmtpPublicConfig,
+  SubscriptionPlan,
+  SubscriptionStatus,
   UserAccount,
   UserRole,
   WhatsappLogRecord,
@@ -80,6 +108,28 @@ interface AdminPayload {
   whatsappLogs: WhatsappLogRecord[];
   localAddresses: LocalAddressEntry[];
   settings: PlatformSettings;
+  smtpStatus: SmtpPublicConfig;
+  services: AdminServiceSummary[];
+  subscriptionPlans: SubscriptionPlan[];
+  providerSubscriptions: ProviderSubscription[];
+  auditLogs: AuditLogRecord[];
+  commissionConfigs: ProviderCommissionConfig[];
+  commissionCharges: CommissionCharge[];
+  commissionOverview: Array<{
+    providerId: string;
+    providerBusinessName: string;
+    providerName: string;
+    currency: string;
+    config: ProviderCommissionConfig | null;
+    totals: {
+      dueCents: number;
+      pendingCents: number;
+      settledCents: number;
+      collectedThisMonthCents: number;
+    };
+    chargeCount: number;
+  }>;
+  commissionPaymentMethods: string[];
 }
 
 function generateReadablePassword(length = 12): string {
@@ -94,6 +144,9 @@ function generateReadablePassword(length = 12): string {
 export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [payload, setPayload] = useState<AdminPayload | null>(null);
+  // Every money figure in the console renders in the platform default currency.
+  const displayCurrency = payload?.settings.defaultCurrency || 'USD';
+  const formatMoney = useMemo(() => makeMoneyFormatter(displayCurrency), [displayCurrency]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,6 +199,179 @@ export default function AdminDashboardPage() {
   const [galleryCapDraft, setGalleryCapDraft] = useState('6');
   const [whatsappSenderDraft, setWhatsappSenderDraft] = useState('+14155550100');
 
+  // Email / SMTP setup drafts
+  const [smtpEnabled, setSmtpEnabled] = useState(false);
+  const [smtpHost, setSmtpHost] = useState('');
+  const [smtpPort, setSmtpPort] = useState('587');
+  const [smtpSecure, setSmtpSecure] = useState(false);
+  const [smtpUsername, setSmtpUsername] = useState('');
+  const [smtpPassword, setSmtpPassword] = useState('');
+  const [smtpClearPassword, setSmtpClearPassword] = useState(false);
+  const [smtpFromName, setSmtpFromName] = useState('ReserveMe');
+  const [smtpFromEmail, setSmtpFromEmail] = useState('');
+  const [smtpReplyTo, setSmtpReplyTo] = useState('');
+  const [smtpTesting, setSmtpTesting] = useState(false);
+
+  // Marketing broadcast drafts
+  const [marketingSubject, setMarketingSubject] = useState('');
+  const [marketingMessage, setMarketingMessage] = useState('');
+  const [marketingAudience, setMarketingAudience] = useState<'customers' | 'professionals' | 'all'>(
+    'customers'
+  );
+  const [marketingSending, setMarketingSending] = useState(false);
+
+  // New module drafts
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [auditSearch, setAuditSearch] = useState('');
+
+  // Providers / Bookings / Payments toolbars
+  const [providerSearch, setProviderSearch] = useState('');
+  const [providerVerifyFilter, setProviderVerifyFilter] = useState<'all' | 'verified' | 'unverified'>('all');
+  const [providerStatusFilter, setProviderStatusFilter] = useState<'all' | 'accepting' | 'paused'>('all');
+  const [providerCategoryFilter, setProviderCategoryFilter] = useState('all');
+  const [bookingSearch, setBookingSearch] = useState('');
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<'all' | BookingStatus>('all');
+  const [bookingProviderFilter, setBookingProviderFilter] = useState('all');
+  const [waitlistProviderFilter, setWaitlistProviderFilter] = useState('all');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [paymentDateFilter, setPaymentDateFilter] = useState('');
+  const [paymentProviderFilter, setPaymentProviderFilter] = useState('all');
+
+  // Views tab
+  const [viewsReportType, setViewsReportType] = useState<'bookings_over_time' | 'revenue_by_provider' | 'bookings_by_status' | 'bookings_by_category'>('bookings_over_time');
+  const [viewsSearch, setViewsSearch] = useState('');
+
+  // Add-provider modal
+  const [addProviderOpen, setAddProviderOpen] = useState(false);
+
+  // Commission plan editor
+  const [commissionEditorId, setCommissionEditorId] = useState<string | null>(null);
+  const [cmModel, setCmModel] = useState<CommissionModel>('per_reservation');
+  const [cmPercent, setCmPercent] = useState('10');
+  const [cmFlat, setCmFlat] = useState('0');
+  const [cmMonthly, setCmMonthly] = useState('0');
+  const [cmActive, setCmActive] = useState(true);
+
+  // Settlements / accounts
+  const [acctProviderFilter, setAcctProviderFilter] = useState('all');
+  const [acctStatusFilter, setAcctStatusFilter] = useState<'all' | 'due' | 'pending_confirmation' | 'settled'>('all');
+  const [acctSearch, setAcctSearch] = useState('');
+  const [selectedChargeIds, setSelectedChargeIds] = useState<string[]>([]);
+
+  // Settings sub-tabs & served-country drafts
+  const [settingsSubTab, setSettingsSubTab] = useState<
+    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security'
+  >('fees');
+  const [newCountryCode, setNewCountryCode] = useState('');
+  const [newCountryName, setNewCountryName] = useState('');
+  const [newCountryCurrency, setNewCountryCurrency] = useState('');
+  const [newCountrySymbol, setNewCountrySymbol] = useState('');
+  const [newCountryDial, setNewCountryDial] = useState('');
+  const [newCountryTimezone, setNewCountryTimezone] = useState('');
+  const [newCountryTax, setNewCountryTax] = useState('18');
+  const [newCountryFee, setNewCountryFee] = useState('50');
+
+  // Toolbar-derived data
+  const filteredProviders = useMemo(() => {
+    const q = providerSearch.trim().toLowerCase();
+    const list = payload?.professionals ?? [];
+    return list.filter((pro) => {
+      if (providerVerifyFilter === 'verified' && !pro.verified) return false;
+      if (providerVerifyFilter === 'unverified' && pro.verified) return false;
+      if (providerStatusFilter === 'accepting' && !pro.bookingEnabled) return false;
+      if (providerStatusFilter === 'paused' && pro.bookingEnabled) return false;
+      if (providerCategoryFilter !== 'all' && pro.category !== providerCategoryFilter) return false;
+      if (q) {
+        const haystack = [pro.name, pro.businessName, pro.phone, pro.email, pro.category]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [payload, providerSearch, providerVerifyFilter, providerStatusFilter, providerCategoryFilter]);
+
+  const filteredBookings = useMemo(() => {
+    const q = bookingSearch.trim().toLowerCase();
+    const list = payload?.bookings ?? [];
+    return list.filter((booking) => {
+      if (bookingStatusFilter !== 'all' && booking.status !== bookingStatusFilter) return false;
+      if (bookingProviderFilter !== 'all' && booking.providerId !== bookingProviderFilter) return false;
+      if (q) {
+        const haystack = [
+          booking.customerName,
+          booking.customerEmail,
+          booking.customerPhone,
+          booking.providerBusinessName,
+          booking.providerName,
+          booking.serviceName,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [payload, bookingSearch, bookingStatusFilter, bookingProviderFilter]);
+
+  const filteredPaymentRows = useMemo(() => {
+    const q = paymentSearch.trim().toLowerCase();
+    const list = payload?.bookings ?? [];
+    return list.filter((booking) => {
+      if (paymentFilter !== 'all' && booking.paymentStatus !== paymentFilter) return false;
+      if (paymentDateFilter && booking.date !== paymentDateFilter) return false;
+      if (paymentProviderFilter !== 'all' && booking.providerId !== paymentProviderFilter) return false;
+      if (q) {
+        const haystack = [
+          booking.customerName,
+          booking.customerEmail,
+          booking.providerBusinessName,
+          booking.serviceName,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [payload, paymentSearch, paymentFilter, paymentDateFilter, paymentProviderFilter]);
+
+  const filteredCommissionCharges = useMemo(() => {
+    const q = acctSearch.trim().toLowerCase();
+    const list = payload?.commissionCharges ?? [];
+    return list.filter((charge) => {
+      if (acctProviderFilter !== 'all' && charge.providerId !== acctProviderFilter) return false;
+      if (acctStatusFilter !== 'all' && charge.status !== acctStatusFilter) return false;
+      if (q) {
+        const haystack = [
+          charge.description,
+          charge.periodKey,
+          charge.providerBusinessName,
+          charge.bookingId ?? '',
+          charge.paymentReference ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [payload, acctProviderFilter, acctStatusFilter, acctSearch]);
+
+  const commissionTotalsAll = useMemo(() => {
+    const rows = payload?.commissionOverview ?? [];
+    return rows.reduce(
+      (acc, row) => ({
+        dueCents: acc.dueCents + row.totals.dueCents,
+        pendingCents: acc.pendingCents + row.totals.pendingCents,
+        settledCents: acc.settledCents + row.totals.settledCents,
+        collectedThisMonthCents: acc.collectedThisMonthCents + row.totals.collectedThisMonthCents,
+      }),
+      { dueCents: 0, pendingCents: 0, settledCents: 0, collectedThisMonthCents: 0 }
+    );
+  }, [payload]);
+
   // Cascading Local Address registry drafts
   const [addrCountry, setAddrCountry] = useState('');
   const [addrState, setAddrState] = useState('');
@@ -161,6 +387,20 @@ export default function AdminDashboardPage() {
     setDefaultFeeDraft(String((data.settings.defaultPlatformFeeCents || 0) / 100));
     setGalleryCapDraft(String(data.settings.maxGalleryImagesPerPro || 6));
     setWhatsappSenderDraft(data.settings.whatsappSenderNumber || '+14155550100');
+
+    const smtp = data.settings.smtp;
+    const smtpStatus = data.smtpStatus;
+    setSmtpEnabled(Boolean(smtp?.enabled));
+    setSmtpHost(smtp?.host || smtpStatus?.host || '');
+    setSmtpPort(String(smtp?.port || smtpStatus?.port || 587));
+    setSmtpSecure(smtp?.enabled ? Boolean(smtp.secure) : Boolean(smtpStatus?.secure));
+    setSmtpUsername(smtp?.username || smtpStatus?.username || '');
+    setSmtpPassword('');
+    setSmtpClearPassword(false);
+    setSmtpFromName(smtp?.fromName || smtpStatus?.fromName || 'ReserveMe');
+    setSmtpFromEmail(smtp?.fromEmail || smtpStatus?.fromEmail || '');
+    setSmtpReplyTo(smtp?.replyTo || smtpStatus?.replyTo || '');
+
     if (data.settings.categories.length > 0) {
       setNewProCategory((prev) =>
         data.settings.categories.includes(prev) ? prev : data.settings.categories[0]
@@ -225,6 +465,92 @@ export default function AdminDashboardPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed.');
       return null;
+    }
+  };
+
+  const handleSaveSmtpSettings = async () => {
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_smtp_settings',
+      smtpEnabled,
+      smtpHost,
+      smtpPort: Number(smtpPort || 587),
+      smtpSecure,
+      smtpUsername,
+      smtpPassword: smtpPassword.trim() || undefined,
+      smtpFromName,
+      smtpFromEmail,
+      smtpReplyTo,
+      smtpClearPassword,
+    });
+    setSmtpPassword('');
+    setSmtpClearPassword(false);
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleVerifySmtpConnection = async () => {
+    setSmtpTesting(true);
+    try {
+      const result = await runAdminMutation<{ message?: string }>({
+        action: 'test_smtp_connection',
+      });
+      if (result?.message) showNotice(result.message);
+    } finally {
+      setSmtpTesting(false);
+    }
+  };
+
+  const handleSendTestEmail = async (recipient: string) => {
+    try {
+      setError(null);
+      const result = await mutateApi<{ sent: number }>(
+        '/api/email',
+        'POST',
+        {
+          to: recipient,
+          recipientName: 'ReserveMe Admin Test',
+          subject: 'ReserveMe SMTP test email',
+          template: 'system_test',
+          text: 'This is a test email sent from the ReserveMe Admin Console. If you received it, application-level SMTP delivery is working.',
+        },
+        ['/api/dashboard/admin']
+      );
+      showNotice(
+        result.sent > 0 ? `Test email sent to ${recipient}.` : 'Test email was not delivered.'
+      );
+      await loadData(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send test email.');
+    }
+  };
+
+  const handleSendMarketingEmail = async () => {
+    if (!marketingSubject.trim() || !marketingMessage.trim()) {
+      setError('Enter a marketing subject and message before sending.');
+      return;
+    }
+    const audienceLabel =
+      marketingAudience === 'all'
+        ? 'all active users'
+        : marketingAudience === 'professionals'
+          ? 'all professionals'
+          : 'all customers';
+    if (!window.confirm(`Send this marketing email to ${audienceLabel}?`)) return;
+
+    setMarketingSending(true);
+    try {
+      const result = await runAdminMutation<{ message?: string; sent?: number }>({
+        action: 'send_marketing_email',
+        marketingSubject: marketingSubject.trim(),
+        marketingMessage: marketingMessage.trim(),
+        marketingAudience,
+      });
+      if (result?.message) showNotice(result.message);
+      if (result?.sent && result.sent > 0) {
+        setMarketingSubject('');
+        setMarketingMessage('');
+      }
+    } finally {
+      setMarketingSending(false);
     }
   };
 
@@ -337,6 +663,58 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleAddProviderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const result = await runAdminMutation<{ issuedCredentials?: IssuedCredentials }>(
+      {
+        action: 'create_professional_login',
+        name: newUserName,
+        email: newUserEmail,
+        password: newUserPassword,
+        businessName: newProBusinessName,
+        category: newProCategory,
+        neighborhood: newProNeighborhood,
+        sendCredentialsEmail,
+      },
+      'Provider created.'
+    );
+    if (result) {
+      if (result.issuedCredentials) {
+        setIssuedCreds(result.issuedCredentials);
+        setCopiedCreds(false);
+      }
+      setNewUserName('');
+      setNewUserEmail('');
+      setNewProBusinessName('');
+      setNewUserPassword(generateReadablePassword());
+      setAddProviderOpen(false);
+    }
+  };
+
+  const handleSaveCommissionConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commissionEditorId) return;
+    const providerId = commissionEditorId;
+    const currency =
+      payload?.professionals.find((p) => p.id === providerId)?.currency ||
+      payload?.settings.defaultCurrency ||
+      'USD';
+    const res = await runAdminMutation(
+      {
+        action: 'update_commission_config',
+        providerId,
+        model: cmModel,
+        percentBps: Math.round(Number(cmPercent || 0) * 100),
+        perReservationFeeCents: Math.round(Number(cmFlat || 0) * 100),
+        monthlyFeeCents: Math.round(Number(cmMonthly || 0) * 100),
+        active: cmActive,
+        currency,
+      },
+      'Commission plan saved.'
+    );
+    if (res) setCommissionEditorId(null);
+  };
+
   const handleCopyCredentials = async () => {
     if (!issuedCreds) return;
     const text = `ReserveMe ${issuedCreds.role === 'professional' ? 'Professional Studio' : issuedCreds.role} Login\nEmail: ${issuedCreds.email}\nPassword: ${issuedCreds.temporaryPassword}${issuedCreds.businessName ? `\nStudio: ${issuedCreds.businessName}` : ''}`;
@@ -350,33 +728,59 @@ export default function AdminDashboardPage() {
   };
 
   const navItems: WorkspaceNavItem[] = [
-    { id: 'overview', label: 'Platform Overview', icon: LayoutDashboard },
+    { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
     {
       id: 'providers',
-      label: 'Professionals',
+      label: 'Providers',
       icon: Building2,
+      group: 'Directory',
       badgeCount: payload?.metrics.pendingVerificationCount,
     },
+    { id: 'services', label: 'Services', icon: Layers },
+    { id: 'categories', label: 'Categories', icon: Tags },
     {
       id: 'bookings',
-      label: 'All Bookings',
+      label: 'Bookings',
       icon: CalendarCheck,
+      group: 'Booking & Payment',
       badgeCount: payload?.metrics.totalBookings,
     },
-    { id: 'users', label: 'Users & Roles', icon: Users, badgeCount: payload?.metrics.totalUsers },
+    { id: 'waitlists', label: 'Waitlist & Queue', icon: ListOrdered },
+    { id: 'payments', label: 'Payments', icon: CreditCard },
+    {
+      id: 'commissions',
+      label: 'Commissions',
+      icon: Percent,
+      badgeCount: (payload?.commissionOverview ?? []).filter((row) => row.totals.dueCents > 0)
+        .length,
+    },
+    { id: 'accounts', label: 'Settlements', icon: Receipt },
     {
       id: 'emails',
-      label: 'Notifications Log',
+      label: 'Notifications',
       icon: Mail,
+      group: 'Engagement',
       badgeCount: (payload?.metrics.emailsSentCount ?? 0) + (payload?.whatsappLogs?.length ?? 0),
     },
     {
       id: 'reviews',
-      label: 'Reviews Moderation',
+      label: 'Reviews',
       icon: MessageSquareWarning,
       badgeCount: payload?.metrics.flaggedReviewsCount,
     },
+    { id: 'marketing', label: 'Marketing', icon: Megaphone },
+    { id: 'reports', label: 'Reports', icon: BarChart3, group: 'Report & Views' },
+    { id: 'views', label: 'Views', icon: LineChart },
+    { id: 'subscriptions', label: 'Subscriptions', icon: Gem, group: 'System' },
     { id: 'settings', label: 'Settings', icon: Settings2 },
+    { id: 'users', label: 'Users & Roles', icon: Users, badgeCount: payload?.metrics.totalUsers },
+    { id: 'audit-logs', label: 'Audit Logs', icon: ClipboardList },
+    {
+      id: 'smtp',
+      label: 'Email & SMTP',
+      icon: Server,
+      badgeCount: payload?.smtpStatus?.configured ? undefined : 1,
+    },
   ];
 
   const filteredUsers = useMemo(() => {
@@ -395,6 +799,104 @@ export default function AdminDashboardPage() {
     const vals = (payload?.sevenDaySeries ?? []).map((d) => d.revenueDollars);
     return Math.max(100, ...vals);
   }, [payload]);
+
+  // New module derived data
+  const filteredServices = useMemo(() => {
+    const q = serviceSearch.trim().toLowerCase();
+    const list = payload?.services ?? [];
+    if (!q) return list;
+    return list.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.providerName.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q)
+    );
+  }, [payload, serviceSearch]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    const list = payload?.auditLogs ?? [];
+    if (!q) return list;
+    return list.filter(
+      (log) =>
+        log.actorName.toLowerCase().includes(q) ||
+        log.action.toLowerCase().includes(q) ||
+        log.entity.toLowerCase().includes(q) ||
+        log.summary.toLowerCase().includes(q)
+    );
+  }, [payload, auditSearch]);
+
+  const waitlistQueues = useMemo(() => {
+    const active = (payload?.bookings ?? []).filter(
+      (b) => b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in'
+    );
+    const byProvider = new Map<string, BookingRecord[]>();
+    for (const booking of active) {
+      const list = byProvider.get(booking.providerId) ?? [];
+      list.push(booking);
+      byProvider.set(booking.providerId, list);
+    }
+    return Array.from(byProvider.entries())
+      .map(([providerId, bookings]) => ({
+        providerId,
+        providerBusinessName: bookings[0]?.providerBusinessName ?? providerId,
+        bookings: bookings.sort((a, b) => (a.queueOrder ?? 99) - (b.queueOrder ?? 99)),
+      }))
+      .sort((a, b) => b.bookings.length - a.bookings.length);
+  }, [payload]);
+
+  const filteredWaitlistQueues = useMemo(() => {
+    if (waitlistProviderFilter === 'all') return waitlistQueues;
+    return waitlistQueues.filter((queue) => queue.providerId === waitlistProviderFilter);
+  }, [waitlistQueues, waitlistProviderFilter]);
+
+  const topProvidersByRevenue = useMemo(() => {
+    const revenue = new Map<string, number>();
+    for (const booking of payload?.bookings ?? []) {
+      if (booking.status === 'cancelled') continue;
+      revenue.set(
+        booking.providerBusinessName,
+        (revenue.get(booking.providerBusinessName) ?? 0) + booking.priceCents
+      );
+    }
+    return Array.from(revenue.entries())
+      .map(([name, cents]) => ({ name, cents }))
+      .sort((a, b) => b.cents - a.cents)
+      .slice(0, 6);
+  }, [payload]);
+
+  const bookingsByStatus = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const booking of payload?.bookings ?? []) {
+      counts.set(booking.status, (counts.get(booking.status) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [payload]);
+
+  const bookingsByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const booking of payload?.bookings ?? []) {
+      if (booking.status === 'cancelled') continue;
+      counts.set(booking.serviceCategory, (counts.get(booking.serviceCategory) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [payload]);
+
+  const filteredViewProviders = useMemo(() => {
+    const q = viewsSearch.trim().toLowerCase();
+    if (!q) return topProvidersByRevenue;
+    return topProvidersByRevenue.filter((provider) => provider.name.toLowerCase().includes(q));
+  }, [topProvidersByRevenue, viewsSearch]);
+
+  const filteredViewCategories = useMemo(() => {
+    const q = viewsSearch.trim().toLowerCase();
+    if (!q) return bookingsByCategory;
+    return bookingsByCategory.filter((entry) => entry.category.toLowerCase().includes(q));
+  }, [bookingsByCategory, viewsSearch]);
 
   // Cascading local address options for Professional modal
   const addrEntries = useMemo(() => payload?.localAddresses ?? [], [payload]);
@@ -538,7 +1040,7 @@ export default function AdminDashboardPage() {
                       return (
                         <div key={pt.day} className="flex h-full flex-col items-center justify-end gap-2">
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            ${pt.revenueDollars}
+                            {formatMoney(Math.round(pt.revenueDollars * 100), 'USD')}
                           </span>
                           <div
                             className="w-full max-w-[36px] rounded-t-md bg-[#0A1628]"
@@ -593,13 +1095,95 @@ export default function AdminDashboardPage() {
 
           {activeTab === 'providers' && (
             <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              <div className="border-b border-slate-200 p-5">
-                <h2 className="text-base font-semibold text-[#0A1628]">
-                  Professionals: Currency, Platform Fee, Payment Methods &amp; Local Address
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Configure per-professional currency, flat platform fee per reservation, allowed checkout methods, gallery limit, and map status.
-                </p>
+              <div className="space-y-4 border-b border-slate-200 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Professionals: Currency, Platform Fee, Payment Methods &amp; Local Address
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Configure per-professional currency, flat platform fee per reservation, allowed checkout methods, gallery limit, and map status.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddProviderOpen(true)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                    >
+                      <Plus className="size-3.5" />
+                      <span>Add Provider</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'providers-report',
+                          [
+                            { header: 'Business Name', value: (p) => p.businessName },
+                            { header: 'Specialist', value: (p) => p.name },
+                            { header: 'Email', value: (p) => p.email },
+                            { header: 'Phone', value: (p) => p.phone },
+                            { header: 'Category', value: (p) => p.category },
+                            { header: 'Verified', value: (p) => (p.verified ? 'Yes' : 'No') },
+                            { header: 'Availability', value: (p) => (p.bookingEnabled ? 'Accepting' : 'Paused') },
+                            { header: 'Currency', value: (p) => p.currency || 'USD' },
+                            { header: 'Platform Fee', value: (p) => ((p.platformFeeCents ?? 0) / 100).toFixed(2) },
+                            { header: 'Avg Rating', value: (p) => p.averageRating },
+                          ],
+                          filteredProviders
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5 text-[#0E63B0]" />
+                      <span>Export CSV</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={providerSearch}
+                      onChange={(e) => setProviderSearch(e.target.value)}
+                      placeholder="Search name, phone, email…"
+                      className="h-9 w-60 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={providerVerifyFilter}
+                    onChange={(e) => setProviderVerifyFilter(e.target.value as 'all' | 'verified' | 'unverified')}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All verification</option>
+                    <option value="verified">Verified</option>
+                    <option value="unverified">Unverified</option>
+                  </select>
+                  <select
+                    value={providerStatusFilter}
+                    onChange={(e) => setProviderStatusFilter(e.target.value as 'all' | 'accepting' | 'paused')}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All availability</option>
+                    <option value="accepting">Accepting</option>
+                    <option value="paused">Paused</option>
+                  </select>
+                  <select
+                    value={providerCategoryFilter}
+                    onChange={(e) => setProviderCategoryFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All categories</option>
+                    {payload.settings.categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
@@ -614,7 +1198,14 @@ export default function AdminDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {payload.professionals.map((pro) => (
+                    {filteredProviders.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                          No professionals match your search or filters.
+                        </td>
+                      </tr>
+                    )}
+                    {filteredProviders.map((pro) => (
                       <tr key={pro.id} className="hover:bg-slate-50/70">
                         <td className="px-5 py-3.5">
                           <div className="flex items-center gap-3">
@@ -676,6 +1267,30 @@ export default function AdminDashboardPage() {
                             </button>
                             <button
                               type="button"
+                              onClick={() => {
+                                const existing =
+                                  payload.commissionConfigs.find((c) => c.providerId === pro.id) ??
+                                  null;
+                                setCommissionEditorId(pro.id);
+                                setCmModel(existing?.model ?? 'per_reservation');
+                                setCmPercent(((existing?.percentBps ?? 1000) / 100).toString());
+                                setCmFlat(((existing?.perReservationFeeCents ?? 0) / 100).toString());
+                                setCmMonthly(((existing?.monthlyFeeCents ?? 0) / 100).toString());
+                                setCmActive(existing?.active ?? true);
+                              }}
+                              className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                            >
+                              Plan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('accounts')}
+                              className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                            >
+                              Account
+                            </button>
+                            <button
+                              type="button"
                               onClick={() =>
                                 void runAdminMutation(
                                   { action: 'verify_provider', providerId: pro.id },
@@ -710,8 +1325,79 @@ export default function AdminDashboardPage() {
 
           {activeTab === 'bookings' && (
             <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              <div className="border-b border-slate-200 p-5">
-                <h2 className="text-base font-semibold text-[#0A1628]">All Platform Bookings</h2>
+              <div className="space-y-4 border-b border-slate-200 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">All Platform Bookings</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Search, filter and override booking status across the entire marketplace.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadCsv(
+                        'bookings-report',
+                        [
+                          { header: 'Booking ID', value: (b) => b.id },
+                          { header: 'Customer', value: (b) => b.customerName },
+                          { header: 'Email', value: (b) => b.customerEmail },
+                          { header: 'Phone', value: (b) => b.customerPhone },
+                          { header: 'Provider', value: (b) => b.providerBusinessName },
+                          { header: 'Service', value: (b) => b.serviceName },
+                          { header: 'Date', value: (b) => b.date },
+                          { header: 'Time', value: (b) => b.time },
+                          { header: 'Status', value: (b) => b.status },
+                          { header: 'Payment', value: (b) => b.paymentStatus },
+                          { header: 'Method', value: (b) => b.paymentMethod },
+                          { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                        ],
+                        filteredBookings
+                      )
+                    }
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <Download className="size-3.5 text-[#0E63B0]" />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={bookingSearch}
+                      onChange={(e) => setBookingSearch(e.target.value)}
+                      placeholder="Search customer, provider, service…"
+                      className="h-9 w-64 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={bookingStatusFilter}
+                    onChange={(e) => setBookingStatusFilter(e.target.value as 'all' | BookingStatus)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="pending">pending</option>
+                    <option value="confirmed">confirmed</option>
+                    <option value="checked_in">checked in</option>
+                    <option value="completed">completed</option>
+                    <option value="cancelled">cancelled</option>
+                  </select>
+                  <select
+                    value={bookingProviderFilter}
+                    onChange={(e) => setBookingProviderFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All providers</option>
+                    {payload.professionals.map((pro) => (
+                      <option key={pro.id} value={pro.id}>
+                        {pro.businessName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
@@ -725,7 +1411,14 @@ export default function AdminDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {payload.bookings.map((bk) => (
+                    {filteredBookings.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-5 py-10 text-center text-sm text-slate-500">
+                          No bookings match your search or filters.
+                        </td>
+                      </tr>
+                    )}
+                    {filteredBookings.map((bk) => (
                       <tr key={bk.id} className="hover:bg-slate-50/70">
                         <td className="px-5 py-3.5">
                           <p className="font-semibold text-[#0A1628]">{bk.customerName}</p>
@@ -1130,10 +1823,12 @@ export default function AdminDashboardPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
                 <div>
                   <h2 className="text-base font-semibold text-[#0A1628]">
-                    Supabase Custom Email &amp; WhatsApp Notification Logs
+                    Application SMTP &amp; WhatsApp Notification Logs
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Tracks transactional emails via Supabase Custom Email Provider and automatic WhatsApp queue updates sent when studios advance reservations.
+                    Tracks transactional, OTP, credential, and marketing emails delivered by the
+                    application SMTP transport, plus automatic WhatsApp queue updates sent when
+                    studios advance reservations.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -1162,10 +1857,7 @@ export default function AdminDashboardPage() {
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void runAdminMutation(
-                        { action: 'send_test_email', email: testEmailAddress },
-                        `Test email dispatched to ${testEmailAddress}.`
-                      );
+                      void handleSendTestEmail(testEmailAddress);
                     }}
                     className="flex flex-wrap items-center gap-2"
                   >
@@ -1218,11 +1910,7 @@ export default function AdminDashboardPage() {
                               {log.template}
                             </td>
                             <td className="px-5 py-3.5 align-top text-xs font-medium text-slate-600">
-                              {log.provider === 'supabase_smtp'
-                                ? 'Supabase SMTP'
-                                : log.provider === 'supabase'
-                                  ? 'Supabase Email'
-                                  : 'Supabase Outbox'}
+                              {log.provider === 'smtp' ? 'App SMTP' : 'Outbox (not sent)'}
                             </td>
                             <td className="px-5 py-3.5 align-top text-right text-xs font-semibold">
                               <span
@@ -1236,6 +1924,11 @@ export default function AdminDashboardPage() {
                               >
                                 {log.deliveryStatus === 'queued_preview' ? 'Logged' : log.deliveryStatus}
                               </span>
+                              {log.deliveryError && (
+                                <p className="mt-1 max-w-[220px] text-[10px] font-normal leading-4 text-red-500">
+                                  {log.deliveryError}
+                                </p>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -1289,6 +1982,1873 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
+          {activeTab === 'smtp' && (
+            <div className="max-w-5xl space-y-6">
+              <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Application SMTP Transport
+                    </h2>
+                    <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                      All ReserveMe email — password reset OTPs, booking confirmations, queue
+                      alerts, account credentials, and marketing — is delivered by the
+                      application-level email API using this SMTP transport.
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      payload.smtpStatus.configured
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {payload.smtpStatus.configured ? 'SMTP ready' : 'Not configured'}
+                  </span>
+                </div>
+
+                <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-3">
+                  <div>
+                    <p className="text-slate-400">Active source</p>
+                    <p className="mt-0.5 font-semibold text-[#0A1628]">
+                      {payload.smtpStatus.source === 'custom'
+                        ? 'Admin Console (custom)'
+                        : payload.smtpStatus.source === 'environment'
+                          ? '.env variables'
+                          : 'Not configured'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Server</p>
+                    <p className="mt-0.5 font-mono text-[#0A1628]">
+                      {payload.smtpStatus.host
+                        ? `${payload.smtpStatus.host}:${payload.smtpStatus.port}`
+                        : '—'}
+                      {payload.smtpStatus.host && payload.smtpStatus.secure ? ' · TLS' : ''}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">From address</p>
+                    <p className="mt-0.5 truncate text-[#0A1628]">
+                      {payload.smtpStatus.fromEmail || '—'}
+                    </p>
+                  </div>
+                </div>
+
+                {payload.smtpStatus.source === 'custom' && !payload.smtpStatus.configured && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Custom SMTP is enabled but incomplete. Add a host and from email (plus a
+                    password when a username is set), or turn off custom mode to use the
+                    SMTP_* values from .env.
+                  </p>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveSmtpSettings();
+                  }}
+                  className="space-y-4"
+                >
+                  <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={smtpEnabled}
+                      onChange={(e) => setSmtpEnabled(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="font-semibold text-[#0A1628]">
+                        Use custom SMTP settings saved in this console
+                      </strong>
+                      <span className="mt-0.5 block text-slate-500">
+                        When off, the app falls back to SMTP_* variables in .env.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">SMTP Host</label>
+                      <input
+                        type="text"
+                        value={smtpHost}
+                        onChange={(e) => setSmtpHost(e.target.value)}
+                        placeholder="smtp.your-provider.com"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Port</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={smtpPort}
+                        onChange={(e) => setSmtpPort(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Security</label>
+                      <select
+                        value={smtpSecure ? 'tls' : 'starttls'}
+                        onChange={(e) => {
+                          const useTls = e.target.value === 'tls';
+                          setSmtpSecure(useTls);
+                          if (useTls && smtpPort === '587') setSmtpPort('465');
+                          if (!useTls && smtpPort === '465') setSmtpPort('587');
+                        }}
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                      >
+                        <option value="starttls">STARTTLS (usually 587)</option>
+                        <option value="tls">Implicit TLS (usually 465)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Username</label>
+                      <input
+                        type="text"
+                        value={smtpUsername}
+                        onChange={(e) => setSmtpUsername(e.target.value)}
+                        placeholder="SMTP username"
+                        autoComplete="off"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Password</label>
+                      <input
+                        type="password"
+                        value={smtpPassword}
+                        onChange={(e) => setSmtpPassword(e.target.value)}
+                        placeholder={
+                          payload.smtpStatus.passwordConfigured
+                            ? '•••••••• (unchanged)'
+                            : 'SMTP password'
+                        }
+                        autoComplete="new-password"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">From Name</label>
+                      <input
+                        type="text"
+                        value={smtpFromName}
+                        onChange={(e) => setSmtpFromName(e.target.value)}
+                        placeholder="ReserveMe"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">From Email</label>
+                      <input
+                        type="email"
+                        value={smtpFromEmail}
+                        onChange={(e) => setSmtpFromEmail(e.target.value)}
+                        placeholder="noreply@reserveme.org"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Reply-To</label>
+                      <input
+                        type="email"
+                        value={smtpReplyTo}
+                        onChange={(e) => setSmtpReplyTo(e.target.value)}
+                        placeholder="support@reserveme.org"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={smtpClearPassword}
+                      onChange={(e) => setSmtpClearPassword(e.target.checked)}
+                    />
+                    Clear the stored SMTP password
+                  </label>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      className="h-10 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                    >
+                      Save SMTP Setup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifySmtpConnection()}
+                      disabled={smtpTesting}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <ShieldCheck className="size-3.5 text-[#0D9488]" />
+                      <span>{smtpTesting ? 'Testing connection…' : 'Test Saved Connection'}</span>
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] leading-5 text-slate-500">
+                    The SMTP password is stored server-side and never returned to the browser.
+                    Leave the password field blank to keep the existing password.
+                  </p>
+                </form>
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <h2 className="text-base font-semibold text-[#0A1628]">Send a Test Email</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Uses <code className="rounded bg-slate-100 px-1">POST /api/email</code> — the same
+                  application-level email API used for OTP codes and notifications.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSendTestEmail(testEmailAddress);
+                  }}
+                  className="mt-4 flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="email"
+                    required
+                    value={testEmailAddress}
+                    onChange={(e) => setTestEmailAddress(e.target.value)}
+                    placeholder="recipient@example.com"
+                    className="h-10 w-64 rounded-lg border border-slate-200 px-3 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                  >
+                    <Send className="size-3.5" />
+                    <span>Send Test Email</span>
+                  </button>
+                </form>
+              </section>
+
+            </div>
+          )}
+
+          {activeTab === 'marketing' && (
+            <div className="max-w-3xl space-y-6">
+              <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="size-4 text-[#0E63B0]" />
+                  <h2 className="text-base font-semibold text-[#0A1628]">Marketing Broadcast</h2>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Send a marketing email to the selected audience through the same SMTP transport.
+                  Recipients are active (non-suspended) accounts.
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-[220px_1fr]">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Audience</label>
+                    <select
+                      value={marketingAudience}
+                      onChange={(e) =>
+                        setMarketingAudience(
+                          e.target.value as 'customers' | 'professionals' | 'all'
+                        )
+                      }
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                    >
+                      <option value="customers">All customers</option>
+                      <option value="professionals">All professionals</option>
+                      <option value="all">All active users</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Subject</label>
+                    <input
+                      type="text"
+                      value={marketingSubject}
+                      onChange={(e) => setMarketingSubject(e.target.value)}
+                      placeholder="New services and seasonal offers"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600">Message</label>
+                  <textarea
+                    rows={5}
+                    value={marketingMessage}
+                    onChange={(e) => setMarketingMessage(e.target.value)}
+                    placeholder="Write the marketing message. A ReserveMe signature and account footer are added automatically."
+                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSendMarketingEmail()}
+                  disabled={marketingSending}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A] disabled:opacity-60"
+                >
+                  <Send className="size-3.5" />
+                  <span>{marketingSending ? 'Sending campaign…' : 'Send Marketing Email'}</span>
+                </button>
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <h2 className="text-base font-semibold text-[#0A1628]">Recent Marketing Emails</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Latest marketing dispatches from the email log.
+                </p>
+                <div className="mt-4 divide-y divide-slate-100">
+                  {(payload.emailLogs ?? [])
+                    .filter((log) => log.template === 'marketing')
+                    .slice(0, 10)
+                    .map((log) => (
+                      <div key={log.id} className="flex items-center justify-between gap-3 py-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-[#0A1628]">
+                            {log.subject}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {log.recipientEmail} · {new Date(log.createdAt).toLocaleString()}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-semibold ${
+                            log.deliveryStatus === 'sent' ? 'text-[#0D9488]' : 'text-amber-600'
+                          }`}
+                        >
+                          {log.deliveryStatus}
+                        </span>
+                      </div>
+                    ))}
+                  {(payload.emailLogs ?? []).filter((log) => log.template === 'marketing')
+                    .length === 0 && (
+                    <p className="py-4 text-sm text-slate-500">No marketing emails sent yet.</p>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'services' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">Platform Services Catalog</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Every service offered by every professional studio, with pricing, duration and
+                    active status. Toggling or removing a service updates the public catalog instantly.
+                  </p>
+                </div>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={serviceSearch}
+                    onChange={(e) => setServiceSearch(e.target.value)}
+                    placeholder="Search services or providers…"
+                    className="h-9 w-64 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                  />
+                </div>
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Service</th>
+                        <th className="px-5 py-3">Provider</th>
+                        <th className="px-5 py-3">Category</th>
+                        <th className="px-5 py-3">Duration</th>
+                        <th className="px-5 py-3">Price</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredServices.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                            No services match your search.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredServices.map((service) => (
+                        <tr key={service.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-[#0A1628]">{service.name}</p>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">{service.providerName}</td>
+                          <td className="px-5 py-3.5 text-xs text-slate-500">{service.category}</td>
+                          <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-slate-600">
+                            {service.durationMin} min
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-xs font-semibold tabular-nums text-[#0A1628]">
+                            {formatMoney(service.priceCents, service.currency)}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs font-semibold">
+                            <span
+                              className={
+                                service.active ? 'text-[#0D9488]' : 'text-slate-400'
+                              }
+                            >
+                              {service.active ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void runAdminMutation(
+                                    {
+                                      action: 'admin_toggle_service',
+                                      serviceId: service.id,
+                                      serviceActive: !service.active,
+                                    },
+                                    `${service.name} ${service.active ? 'deactivated' : 'activated'}.`
+                                  )
+                                }
+                                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                              >
+                                {service.active ? 'Deactivate' : 'Activate'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void runAdminMutation(
+                                    { action: 'admin_delete_service', serviceId: service.id },
+                                    `${service.name} deleted.`
+                                  )
+                                }
+                                aria-label={`Delete ${service.name}`}
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'categories' && (
+            <div className="max-w-3xl space-y-5">
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <h2 className="text-base font-semibold text-[#0A1628]">Service Categories</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Categories power Find a Pro filters, provider profiles, and the public Industries
+                  pages.
+                </p>
+                <div className="mt-4 divide-y divide-slate-100">
+                  {payload.settings.categories.map((cat) => (
+                    <div key={cat} className="flex items-center justify-between py-2.5 text-sm">
+                      <span className="font-medium text-[#0A1628]">{cat}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAdminMutation({ action: 'remove_category', category: cat })
+                        }
+                        className="text-xs text-slate-500 hover:text-red-600"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newCategory.trim()) return;
+                    void runAdminMutation(
+                      { action: 'add_category', category: newCategory },
+                      'Category added.'
+                    ).then(() => setNewCategory(''));
+                  }}
+                  className="mt-4 flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    placeholder="New category…"
+                    className="h-10 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-10 items-center gap-1 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                  >
+                    <Plus className="size-3.5" />
+                    <span>Add Category</span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'waitlists' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">Live Queues &amp; Waitlists</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Active reservations ordered by queue position with estimated wait times. Use the
+                    provider filter to focus on a single studio.
+                  </p>
+                </div>
+                <select
+                  value={waitlistProviderFilter}
+                  onChange={(e) => setWaitlistProviderFilter(e.target.value)}
+                  className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                >
+                  <option value="all">All providers</option>
+                  {payload.professionals.map((pro) => (
+                    <option key={pro.id} value={pro.id}>
+                      {pro.businessName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Queue #</th>
+                        <th className="px-5 py-3">Customer</th>
+                        <th className="px-5 py-3">Provider</th>
+                        <th className="px-5 py-3">Service</th>
+                        <th className="px-5 py-3">Date &amp; Time</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Est. Wait</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredWaitlistQueues.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                            No active reservations in any queue right now.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredWaitlistQueues.map((queue) =>
+                        queue.bookings.map((booking, index) => (
+                          <tr key={booking.id} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3.5">
+                              <span className="flex size-7 items-center justify-center rounded-full bg-sky-100 font-mono text-xs font-semibold text-[#0E63B0] tabular-nums">
+                                {booking.queueOrder ?? index + 1}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <p className="font-semibold text-[#0A1628]">{booking.customerName}</p>
+                              <p className="text-xs text-slate-500">{booking.customerEmail}</p>
+                            </td>
+                            <td className="px-5 py-3.5 text-xs text-slate-600">
+                              {booking.providerBusinessName}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs text-slate-600">{booking.serviceName}</td>
+                            <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-slate-600">
+                              {formatDateLabel(booking.date)} · {formatTime12h(booking.time)}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-slate-600">
+                                {booking.status.replace('_', ' ')}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-[#0E63B0] tabular-nums">
+                              ~{booking.queueMinutes} min
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'payments' && (
+            <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Collected (paid)</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                    {formatMoney(payload.metrics.paidCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Platform GMV</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                    {formatMoney(payload.metrics.gmvCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Pending / Unpaid</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-amber-600 tabular-nums">
+                    {(payload.bookings ?? []).filter((b) => b.paymentStatus === 'unpaid').length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex rounded-lg bg-slate-100 p-1">
+                    {(['all', 'paid', 'unpaid'] as const).map((filter) => (
+                      <button
+                        key={filter}
+                        type="button"
+                        onClick={() => setPaymentFilter(filter)}
+                        className={`rounded-md px-4 py-1.5 text-xs font-semibold capitalize ${
+                          paymentFilter === filter
+                            ? 'bg-white text-[#0A1628] shadow-xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {filter}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={paymentSearch}
+                      onChange={(e) => setPaymentSearch(e.target.value)}
+                      placeholder="Search customer, provider…"
+                      className="h-9 w-56 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                  <input
+                    type="date"
+                    value={paymentDateFilter}
+                    onChange={(e) => setPaymentDateFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600"
+                  />
+                  <select
+                    value={paymentProviderFilter}
+                    onChange={(e) => setPaymentProviderFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="all">All providers</option>
+                    {payload.professionals.map((pro) => (
+                      <option key={pro.id} value={pro.id}>
+                        {pro.businessName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadCsv(
+                      'payments-report',
+                      [
+                        { header: 'Booking ID', value: (b) => b.id },
+                        { header: 'Customer', value: (b) => b.customerName },
+                        { header: 'Email', value: (b) => b.customerEmail },
+                        { header: 'Provider', value: (b) => b.providerBusinessName },
+                        { header: 'Service', value: (b) => b.serviceName },
+                        { header: 'Date', value: (b) => b.date },
+                        { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                        { header: 'Method', value: (b) => b.paymentMethod },
+                        { header: 'Status', value: (b) => b.paymentStatus },
+                      ],
+                      filteredPaymentRows
+                    )
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                >
+                  <Download className="size-3.5 text-[#0E63B0]" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Booking</th>
+                        <th className="px-5 py-3">Provider</th>
+                        <th className="px-5 py-3">Customer</th>
+                        <th className="px-5 py-3">Amount</th>
+                        <th className="px-5 py-3">Method</th>
+                        <th className="px-5 py-3 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPaymentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                            No payments match your search or filters.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredPaymentRows.map((booking) => (
+                        <tr key={booking.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-[#0A1628]">{booking.serviceName}</p>
+                            <p className="text-xs text-slate-500">
+                              {formatDateLabel(booking.date)} · {formatTime12h(booking.time)}
+                            </p>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">
+                            {booking.providerBusinessName}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">
+                            {booking.customerName}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-xs font-semibold tabular-nums text-[#0A1628]">
+                            {formatMoney(booking.priceCents, booking.currency || 'USD')}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs capitalize text-slate-600">
+                            {booking.paymentMethod.replace('_', ' ')}
+                          </td>
+                          <td className="px-5 py-3.5 text-right text-xs font-semibold">
+                            <span
+                              className={
+                                booking.paymentStatus === 'paid'
+                                  ? 'text-[#0D9488]'
+                                  : 'text-amber-600'
+                              }
+                            >
+                              {booking.paymentStatus}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'commissions' && (
+            <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+                  <p className="text-xs font-medium text-amber-700">Outstanding due</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-amber-900 tabular-nums">
+                    {formatMoney(commissionTotalsAll.dueCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-sky-50 p-5">
+                  <p className="text-xs font-medium text-sky-700">Awaiting confirmation</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-sky-900 tabular-nums">
+                    {formatMoney(commissionTotalsAll.pendingCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Collected this month</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                    {formatMoney(commissionTotalsAll.collectedThisMonthCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Settled lifetime</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                    {formatMoney(commissionTotalsAll.settledCents)}
+                  </p>
+                </div>
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Provider Commission Plans
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Set per-reservation commission (percent and/or flat) or a monthly platform
+                      rental. Monthly charges are generated automatically each month.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void runAdminMutation({ action: 'send_commission_reminders' }, 'Reminder emails queued.')}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <Send className="size-3.5 text-[#0E63B0]" />
+                    <span>Send due reminders</span>
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Provider</th>
+                        <th className="px-5 py-3">Model</th>
+                        <th className="px-5 py-3">Rate</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Due</th>
+                        <th className="px-5 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {payload.professionals.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                            No providers yet.
+                          </td>
+                        </tr>
+                      )}
+                      {payload.professionals.map((pro) => {
+                        const row = payload.commissionOverview.find((r) => r.providerId === pro.id);
+                        const config = row?.config ?? null;
+                        const currency = pro.currency || payload.settings.defaultCurrency;
+                        return (
+                          <tr key={pro.id} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3.5">
+                              <p className="font-semibold text-[#0A1628]">{pro.businessName}</p>
+                              <p className="text-xs text-slate-500">{pro.name}</p>
+                            </td>
+                            <td className="px-5 py-3.5 text-xs capitalize text-slate-600">
+                              {config
+                                ? config.model === 'monthly_rental'
+                                  ? 'Monthly rental'
+                                  : 'Per reservation'
+                                : 'Not configured'}
+                            </td>
+                            <td className="px-5 py-3.5 font-mono text-xs text-slate-600">
+                              {config
+                                ? config.model === 'monthly_rental'
+                                  ? `${formatMoney(config.monthlyFeeCents, config.currency)}/mo`
+                                  : [
+                                      config.percentBps > 0
+                                        ? `${(config.percentBps / 100).toFixed(2)}%`
+                                        : null,
+                                      config.perReservationFeeCents > 0
+                                        ? formatMoney(config.perReservationFeeCents, config.currency)
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' + ') || '0'
+                                : '—'}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs font-semibold">
+                              <span className={config?.active ? 'text-[#0D9488]' : 'text-slate-400'}>
+                                {config?.active ? 'Active' : 'Paused'}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold tabular-nums">
+                              <span
+                                className={
+                                  (row?.totals.dueCents ?? 0) > 0 ? 'text-amber-600' : 'text-slate-400'
+                                }
+                              >
+                                {formatMoney(row?.totals.dueCents ?? 0, currency)}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCommissionEditorId(pro.id);
+                                    setCmModel(config?.model ?? 'per_reservation');
+                                    setCmPercent(((config?.percentBps ?? 1000) / 100).toString());
+                                    setCmFlat(((config?.perReservationFeeCents ?? 0) / 100).toString());
+                                    setCmMonthly(((config?.monthlyFeeCents ?? 0) / 100).toString());
+                                    setCmActive(config?.active ?? true);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#0E63B0]/30 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0E63B0] hover:bg-sky-100"
+                                >
+                                  <Edit3 className="size-3" />
+                                  <span>Setup</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAcctProviderFilter(pro.id);
+                                    setActiveTab('accounts');
+                                  }}
+                                  className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                                >
+                                  Account
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'accounts' && (() => {
+            const selectedTotal = filteredCommissionCharges
+              .filter((c) => selectedChargeIds.includes(c.id))
+              .reduce((sum, c) => sum + c.amountCents, 0);
+            return (
+              <div className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-5">
+                    <p className="text-xs font-medium text-slate-500">Commission ledger</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                      {payload.commissionCharges.length}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-5">
+                    <p className="text-xs font-medium text-amber-700">Outstanding due</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-amber-900 tabular-nums">
+                      {formatMoney(commissionTotalsAll.dueCents)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-5">
+                    <p className="text-xs font-medium text-slate-500">Collected this month</p>
+                    <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                      {formatMoney(commissionTotalsAll.collectedThisMonthCents)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={acctSearch}
+                        onChange={(e) => setAcctSearch(e.target.value)}
+                        placeholder="Search charge, booking, reference…"
+                        className="h-9 w-60 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                      />
+                    </div>
+                    <select
+                      value={acctProviderFilter}
+                      onChange={(e) => setAcctProviderFilter(e.target.value)}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                    >
+                      <option value="all">All providers</option>
+                      {payload.professionals.map((pro) => (
+                        <option key={pro.id} value={pro.id}>
+                          {pro.businessName}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={acctStatusFilter}
+                      onChange={(e) =>
+                        setAcctStatusFilter(
+                          e.target.value as 'all' | 'due' | 'pending_confirmation' | 'settled'
+                        )
+                      }
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="due">Due</option>
+                      <option value="pending_confirmation">Awaiting confirmation</option>
+                      <option value="settled">Settled</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={selectedChargeIds.length === 0}
+                      onClick={async () => {
+                        const res = await runAdminMutation(
+                          { action: 'mark_commission_settled', chargeIds: selectedChargeIds },
+                          'Charges marked as settled.'
+                        );
+                        if (res) setSelectedChargeIds([]);
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0D9488] px-3.5 text-xs font-semibold text-white hover:bg-[#0B7C72] disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="size-3.5" />
+                      <span>
+                        Mark settled
+                        {selectedTotal > 0 ? ` (${formatMoney(selectedTotal)})` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'commission-ledger',
+                          [
+                            { header: 'Provider', value: (c) => c.providerBusinessName },
+                            { header: 'Description', value: (c) => c.description },
+                            { header: 'Type', value: (c) => c.type },
+                            { header: 'Period', value: (c) => c.periodKey },
+                            { header: 'Booking', value: (c) => c.bookingId ?? '' },
+                            { header: 'Amount', value: (c) => (c.amountCents / 100).toFixed(2) },
+                            { header: 'Currency', value: (c) => c.currency },
+                            { header: 'Status', value: (c) => c.status },
+                            { header: 'Method', value: (c) => c.paymentMethod ?? '' },
+                            { header: 'Reference', value: (c) => c.paymentReference ?? '' },
+                            { header: 'Created', value: (c) => c.createdAt },
+                            { header: 'Settled', value: (c) => c.settledAt ?? '' },
+                          ],
+                          filteredCommissionCharges
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5 text-[#0E63B0]" />
+                      <span>CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTableAsPdf(
+                          'Provider Commission Ledger',
+                          `ReserveMe · ${filteredCommissionCharges.length} charges`,
+                          [
+                            { header: 'Provider', value: (c) => c.providerBusinessName },
+                            { header: 'Charge', value: (c) => c.description },
+                            { header: 'Period', value: (c) => c.periodKey },
+                            {
+                              header: 'Amount',
+                              value: (c) => `${(c.amountCents / 100).toFixed(2)} ${c.currency}`,
+                            },
+                            { header: 'Status', value: (c) => c.status },
+                            {
+                              header: 'Settled',
+                              value: (c) =>
+                                c.settledAt ? new Date(c.settledAt).toLocaleDateString() : '—',
+                            },
+                          ],
+                          filteredCommissionCharges
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <ArrowUpRight className="size-3.5 text-[#0E63B0]" />
+                      <span>PDF</span>
+                    </button>
+                  </div>
+                </div>
+
+                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                        <tr>
+                          <th className="w-10 px-4 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label="Select all visible charges"
+                              checked={
+                                filteredCommissionCharges.length > 0 &&
+                                selectedChargeIds.length === filteredCommissionCharges.length
+                              }
+                              onChange={(e) =>
+                                setSelectedChargeIds(
+                                  e.target.checked
+                                    ? filteredCommissionCharges.map((c) => c.id)
+                                    : []
+                                )
+                              }
+                            />
+                          </th>
+                          <th className="px-5 py-3">Provider</th>
+                          <th className="px-5 py-3">Charge</th>
+                          <th className="px-5 py-3">Amount</th>
+                          <th className="px-5 py-3">Method / Ref</th>
+                          <th className="px-5 py-3">Status</th>
+                          <th className="px-5 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredCommissionCharges.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                              No commission charges match your filters.
+                            </td>
+                          </tr>
+                        )}
+                        {filteredCommissionCharges.map((charge) => (
+                          <tr key={charge.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${charge.description}`}
+                                checked={selectedChargeIds.includes(charge.id)}
+                                onChange={() =>
+                                  setSelectedChargeIds((prev) =>
+                                    prev.includes(charge.id)
+                                      ? prev.filter((x) => x !== charge.id)
+                                      : [...prev, charge.id]
+                                  )
+                                }
+                              />
+                            </td>
+                            <td className="px-5 py-3.5 text-xs">
+                              <p className="font-semibold text-[#0A1628]">
+                                {charge.providerBusinessName}
+                              </p>
+                              <p className="text-slate-500">{charge.providerName}</p>
+                            </td>
+                            <td className="px-5 py-3.5 text-xs">
+                              <p className="font-medium text-[#0A1628]">{charge.description}</p>
+                              <p className="font-mono text-[11px] text-slate-400">
+                                {charge.periodKey}
+                              </p>
+                            </td>
+                            <td className="px-5 py-3.5 font-mono text-xs font-semibold tabular-nums text-[#0A1628]">
+                              {formatMoney(charge.amountCents, charge.currency)}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs capitalize text-slate-600">
+                              {(charge.paymentMethod ?? '—').replace('_', ' ')}
+                              {charge.paymentReference ? (
+                                <span className="block text-[11px] text-slate-400">
+                                  {charge.paymentReference}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="px-5 py-3.5 text-xs font-semibold">
+                              <span
+                                className={
+                                  charge.status === 'settled'
+                                    ? 'text-[#0D9488]'
+                                    : charge.status === 'pending_confirmation'
+                                      ? 'text-sky-600'
+                                      : 'text-amber-600'
+                                }
+                              >
+                                {charge.status === 'pending_confirmation'
+                                  ? 'Awaiting confirmation'
+                                  : charge.status}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              {charge.status !== 'settled' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runAdminMutation(
+                                      { action: 'mark_commission_settled', chargeId: charge.id },
+                                      'Charge marked as settled.'
+                                    )
+                                  }
+                                  className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                                >
+                                  Mark settled
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            );
+          })()}
+
+          {activeTab === 'reports' && (
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Platform GMV</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                    {formatMoney(payload.metrics.gmvCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Collected Revenue</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                    {formatMoney(payload.metrics.paidCents)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Total Users</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0E63B0] tabular-nums">
+                    {payload.metrics.totalUsers}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">Flagged Reviews</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-amber-600 tabular-nums">
+                    {payload.metrics.flaggedReviewsCount}
+                  </p>
+                </div>
+              </div>
+
+              {/* 1. Bookings Report Table */}
+              <section className="rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Bookings Report</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {filteredBookings.length} booking{filteredBookings.length === 1 ? '' : 's'} · search, filter and export.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={bookingSearch}
+                        onChange={(e) => setBookingSearch(e.target.value)}
+                        placeholder="Search bookings…"
+                        className="h-9 w-52 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                      />
+                    </div>
+                    <select
+                      value={bookingStatusFilter}
+                      onChange={(e) => setBookingStatusFilter(e.target.value as 'all' | BookingStatus)}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="pending">pending</option>
+                      <option value="confirmed">confirmed</option>
+                      <option value="checked_in">checked in</option>
+                      <option value="completed">completed</option>
+                      <option value="cancelled">cancelled</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'bookings-report',
+                          [
+                            { header: 'Booking ID', value: (b) => b.id },
+                            { header: 'Customer', value: (b) => b.customerName },
+                            { header: 'Provider', value: (b) => b.providerBusinessName },
+                            { header: 'Service', value: (b) => b.serviceName },
+                            { header: 'Date', value: (b) => b.date },
+                            { header: 'Time', value: (b) => b.time },
+                            { header: 'Status', value: (b) => b.status },
+                            { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                          ],
+                          filteredBookings
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTableAsPdf(
+                          'Bookings Report',
+                          `${filteredBookings.length} bookings`,
+                          [
+                            { header: 'Booking ID', value: (b) => b.id },
+                            { header: 'Customer', value: (b) => b.customerName },
+                            { header: 'Provider', value: (b) => b.providerBusinessName },
+                            { header: 'Service', value: (b) => b.serviceName },
+                            { header: 'Date', value: (b) => b.date },
+                            { header: 'Time', value: (b) => b.time },
+                            { header: 'Status', value: (b) => b.status },
+                            { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                          ],
+                          filteredBookings
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> PDF
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-96 overflow-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Customer</th>
+                        <th className="px-5 py-3">Provider / Service</th>
+                        <th className="px-5 py-3">Date &amp; Time</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredBookings.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-8 text-center text-sm text-slate-500">
+                            No bookings match your search or filters.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredBookings.map((booking) => (
+                        <tr key={booking.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3">{booking.customerName}</td>
+                          <td className="px-5 py-3">
+                            <p className="font-medium text-[#0A1628]">{booking.providerBusinessName}</p>
+                            <p className="text-xs text-slate-500">{booking.serviceName}</p>
+                          </td>
+                          <td className="px-5 py-3 font-mono text-xs tabular-nums text-slate-600">
+                            {formatDateLabel(booking.date)} · {formatTime12h(booking.time)}
+                          </td>
+                          <td className="px-5 py-3">
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-slate-600">
+                              {booking.status.replace('_', ' ')}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatMoney(booking.priceCents, booking.currency || 'USD')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* 2. Providers Report Table */}
+              <section className="rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Providers Report</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {filteredProviders.length} provider{filteredProviders.length === 1 ? '' : 's'} · search, filter and export.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={providerSearch}
+                        onChange={(e) => setProviderSearch(e.target.value)}
+                        placeholder="Search providers…"
+                        className="h-9 w-52 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'providers-report',
+                          [
+                            { header: 'Business Name', value: (p) => p.businessName },
+                            { header: 'Specialist', value: (p) => p.name },
+                            { header: 'Category', value: (p) => p.category },
+                            { header: 'Phone', value: (p) => p.phone },
+                            { header: 'Email', value: (p) => p.email },
+                            { header: 'Verified', value: (p) => (p.verified ? 'Yes' : 'No') },
+                            { header: 'Rating', value: (p) => p.averageRating },
+                          ],
+                          filteredProviders
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTableAsPdf(
+                          'Providers Report',
+                          `${filteredProviders.length} providers`,
+                          [
+                            { header: 'Business Name', value: (p) => p.businessName },
+                            { header: 'Specialist', value: (p) => p.name },
+                            { header: 'Category', value: (p) => p.category },
+                            { header: 'Phone', value: (p) => p.phone },
+                            { header: 'Email', value: (p) => p.email },
+                            { header: 'Verified', value: (p) => (p.verified ? 'Yes' : 'No') },
+                            { header: 'Rating', value: (p) => p.averageRating },
+                          ],
+                          filteredProviders
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> PDF
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-96 overflow-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Business</th>
+                        <th className="px-5 py-3">Category</th>
+                        <th className="px-5 py-3">Phone / Email</th>
+                        <th className="px-5 py-3">Verification</th>
+                        <th className="px-5 py-3 text-right">Rating</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredProviders.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-8 text-center text-sm text-slate-500">
+                            No providers match your search or filters.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredProviders.map((pro) => (
+                        <tr key={pro.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3">
+                            <p className="font-semibold text-[#0A1628]">{pro.businessName}</p>
+                            <p className="text-xs text-slate-500">{pro.name}</p>
+                          </td>
+                          <td className="px-5 py-3 text-xs text-slate-600">{pro.category}</td>
+                          <td className="px-5 py-3 text-xs text-slate-600">
+                            <p>{pro.phone}</p>
+                            <p className="text-slate-400">{pro.email}</p>
+                          </td>
+                          <td className="px-5 py-3 text-xs font-semibold">
+                            <span className={pro.verified ? 'text-[#0D9488]' : 'text-amber-600'}>
+                              {pro.verified ? 'Verified' : 'Unverified'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums">
+                            {pro.averageRating.toFixed(1)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* 3. Payments Report Table */}
+              <section className="rounded-xl border border-slate-200 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Payments Report</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {filteredPaymentRows.length} transaction{filteredPaymentRows.length === 1 ? '' : 's'} · search, filter and export.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={paymentSearch}
+                        onChange={(e) => setPaymentSearch(e.target.value)}
+                        placeholder="Search payments…"
+                        className="h-9 w-52 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                      />
+                    </div>
+                    <input
+                      type="date"
+                      value={paymentDateFilter}
+                      onChange={(e) => setPaymentDateFilter(e.target.value)}
+                      className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(
+                          'payments-report',
+                          [
+                            { header: 'Booking ID', value: (b) => b.id },
+                            { header: 'Customer', value: (b) => b.customerName },
+                            { header: 'Provider', value: (b) => b.providerBusinessName },
+                            { header: 'Service', value: (b) => b.serviceName },
+                            { header: 'Date', value: (b) => b.date },
+                            { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                            { header: 'Method', value: (b) => b.paymentMethod },
+                            { header: 'Status', value: (b) => b.paymentStatus },
+                          ],
+                          filteredPaymentRows
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTableAsPdf(
+                          'Payments Report',
+                          `${filteredPaymentRows.length} transactions`,
+                          [
+                            { header: 'Booking ID', value: (b) => b.id },
+                            { header: 'Customer', value: (b) => b.customerName },
+                            { header: 'Provider', value: (b) => b.providerBusinessName },
+                            { header: 'Service', value: (b) => b.serviceName },
+                            { header: 'Date', value: (b) => b.date },
+                            { header: 'Amount', value: (b) => ((b.priceCents ?? 0) / 100).toFixed(2) },
+                            { header: 'Method', value: (b) => b.paymentMethod },
+                            { header: 'Status', value: (b) => b.paymentStatus },
+                          ],
+                          filteredPaymentRows
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                    >
+                      <Download className="size-3.5" /> PDF
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-96 overflow-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Customer</th>
+                        <th className="px-5 py-3">Provider / Service</th>
+                        <th className="px-5 py-3">Date</th>
+                        <th className="px-5 py-3">Method</th>
+                        <th className="px-5 py-3 text-right">Amount / Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPaymentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-8 text-center text-sm text-slate-500">
+                            No payments match your search or filters.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredPaymentRows.map((booking) => (
+                        <tr key={booking.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3">{booking.customerName}</td>
+                          <td className="px-5 py-3">
+                            <p className="font-medium text-[#0A1628]">{booking.providerBusinessName}</p>
+                            <p className="text-xs text-slate-500">{booking.serviceName}</p>
+                          </td>
+                          <td className="px-5 py-3 font-mono text-xs tabular-nums text-slate-600">
+                            {formatDateLabel(booking.date)}
+                          </td>
+                          <td className="px-5 py-3 text-xs capitalize text-slate-600">
+                            {booking.paymentMethod.replace('_', ' ')}
+                          </td>
+                          <td className="px-5 py-3 text-right">
+                            <p className="font-mono text-xs font-semibold tabular-nums text-[#0A1628]">
+                              {formatMoney(booking.priceCents, booking.currency || 'USD')}
+                            </p>
+                            <p
+                              className={`text-[11px] font-semibold ${
+                                booking.paymentStatus === 'paid' ? 'text-[#0D9488]' : 'text-amber-600'
+                              }`}
+                            >
+                              {booking.paymentStatus}
+                            </p>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'views' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">Report Views</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Chart of different report views with search and filter options.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={viewsReportType}
+                    onChange={(e) => setViewsReportType(e.target.value as typeof viewsReportType)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
+                  >
+                    <option value="bookings_over_time">Bookings over time</option>
+                    <option value="revenue_by_provider">Revenue by provider</option>
+                    <option value="bookings_by_status">Bookings by status</option>
+                    <option value="bookings_by_category">Bookings by category</option>
+                  </select>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={viewsSearch}
+                      onChange={(e) => setViewsSearch(e.target.value)}
+                      placeholder="Filter report view…"
+                      className="h-9 w-56 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {viewsReportType === 'bookings_over_time' && (
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Bookings Over Time</h2>
+                  <div className="mt-6 grid h-56 grid-cols-7 items-end gap-3 border-b border-slate-100 pb-3">
+                    {payload.sevenDaySeries.map((pt) => {
+                      const maxBookings = Math.max(1, ...payload.sevenDaySeries.map((d) => d.bookings));
+                      const heightPct = Math.max(8, Math.round((pt.bookings / maxBookings) * 100));
+                      return (
+                        <div key={pt.day} className="flex h-full flex-col items-center justify-end gap-2">
+                          <span className="font-mono text-xs text-slate-500 tabular-nums">{pt.bookings}</span>
+                          <div
+                            className="w-full max-w-[44px] rounded-t-md bg-[#0E63B0]"
+                            style={{ height: `${heightPct}%` }}
+                          />
+                          <span className="text-xs font-medium text-slate-600">{pt.day}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {viewsReportType === 'revenue_by_provider' && (
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Revenue by Provider</h2>
+                  <div className="mt-5 space-y-3">
+                    {filteredViewProviders.length === 0 && (
+                      <p className="text-sm text-slate-500">No providers match your search.</p>
+                    )}
+                    {filteredViewProviders.map((provider) => {
+                      const maxCents = Math.max(1, ...filteredViewProviders.map((p) => p.cents));
+                      const widthPct = Math.max(4, Math.round((provider.cents / maxCents) * 100));
+                      return (
+                        <div key={provider.name}>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-[#0A1628]">{provider.name}</span>
+                            <span className="font-mono text-slate-500 tabular-nums">
+                              {formatMoney(provider.cents)}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-3 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-[#0D9488]"
+                              style={{ width: `${widthPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {viewsReportType === 'bookings_by_status' && (
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Bookings by Status</h2>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {bookingsByStatus.length === 0 && (
+                      <p className="text-sm text-slate-500">No bookings recorded.</p>
+                    )}
+                    {bookingsByStatus.map((entry) => (
+                      <div key={entry.status} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+                        <p className="text-xs capitalize text-slate-500">{entry.status.replace('_', ' ')}</p>
+                        <p className="mt-1 font-mono text-2xl font-semibold text-[#0E63B0] tabular-nums">
+                          {entry.count}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {viewsReportType === 'bookings_by_category' && (
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Bookings by Category</h2>
+                  <div className="mt-5 space-y-3">
+                    {filteredViewCategories.length === 0 && (
+                      <p className="text-sm text-slate-500">No bookings match your search.</p>
+                    )}
+                    {filteredViewCategories.map((entry) => {
+                      const maxCount = Math.max(1, ...filteredViewCategories.map((e) => e.count));
+                      const widthPct = Math.max(4, Math.round((entry.count / maxCount) * 100));
+                      return (
+                        <div key={entry.category}>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-[#0A1628]">{entry.category}</span>
+                            <span className="font-mono text-slate-500 tabular-nums">{entry.count}</span>
+                          </div>
+                          <div className="mt-1 h-3 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-[#0E63B0]"
+                              style={{ width: `${widthPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'subscriptions' && (
+            <div className="space-y-6">
+              <div className="grid gap-4 lg:grid-cols-3">
+                {(payload.subscriptionPlans ?? []).map((plan) => (
+                  <div key={plan.id} className="rounded-xl border border-slate-200 bg-white p-5">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base font-semibold text-[#0A1628]">{plan.name}</h2>
+                      <span className="font-mono text-sm font-semibold text-[#0E63B0] tabular-nums">
+                        {plan.priceCentsPerMonth === 0
+                          ? 'Free'
+                          : `${formatMoney(plan.priceCentsPerMonth)}/mo`}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-xs text-slate-500">
+                      {plan.priceCentsPerYear === 0
+                        ? 'Free forever'
+                        : `${formatMoney(plan.priceCentsPerYear)} billed yearly`}
+                    </p>
+                    <ul className="mt-4 space-y-1.5 text-xs text-slate-600">
+                      {plan.features.map((feature) => (
+                        <li key={feature} className="flex items-center gap-2">
+                          <Check className="size-3.5 text-[#0D9488]" />
+                          <span>{feature}</span>
+                        </li>
+                      ))}
+                      <li className="flex items-center gap-2">
+                        <Users className="size-3.5 text-slate-400" />
+                        <span>{plan.limits.staffCount} staff</span>
+                      </li>
+                      <li className="flex items-center gap-2">
+                        <Layers className="size-3.5 text-slate-400" />
+                        <span>{plan.limits.servicesCount} services</span>
+                      </li>
+                    </ul>
+                  </div>
+                ))}
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="border-b border-slate-200 p-5">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Provider Subscriptions</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Manage each provider studio&apos;s SaaS plan and billing status.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Provider</th>
+                        <th className="px-5 py-3">Plan</th>
+                        <th className="px-5 py-3">Cycle</th>
+                        <th className="px-5 py-3">Renews</th>
+                        <th className="px-5 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(payload.providerSubscriptions ?? []).map((subscription) => (
+                        <tr key={subscription.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5 font-semibold text-[#0A1628]">
+                            {subscription.providerBusinessName}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">{subscription.planName}</td>
+                          <td className="px-5 py-3.5 text-xs capitalize text-slate-600">
+                            {subscription.billingCycle}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-slate-500">
+                            {formatDateLabel(subscription.renewsAt.slice(0, 10))}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <select
+                              value={subscription.status}
+                              onChange={(e) =>
+                                void runAdminMutation(
+                                  {
+                                    action: 'update_subscription_status',
+                                    subscriptionId: subscription.id,
+                                    subscriptionStatus: e.target.value as SubscriptionStatus,
+                                  },
+                                  `${subscription.providerBusinessName} subscription → ${e.target.value}.`
+                                )
+                              }
+                              className={`h-9 rounded-lg border px-2.5 text-xs font-semibold ${
+                                subscription.status === 'active'
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : subscription.status === 'suspended'
+                                    ? 'border-amber-200 bg-amber-50 text-amber-700'
+                                    : 'border-slate-200 bg-white text-slate-600'
+                              }`}
+                            >
+                              <option value="active">active</option>
+                              <option value="suspended">suspended</option>
+                              <option value="expired">expired</option>
+                              <option value="cancelled">cancelled</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'audit-logs' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5">
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">Immutable Audit Trail</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Every sensitive administrative operation is recorded with the acting admin,
+                    action, entity and timestamp.
+                  </p>
+                </div>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Filter by actor, action or entity…"
+                    className="h-9 w-72 rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                  />
+                </div>
+              </div>
+
+              <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">When</th>
+                        <th className="px-5 py-3">Actor</th>
+                        <th className="px-5 py-3">Action</th>
+                        <th className="px-5 py-3">Entity</th>
+                        <th className="px-5 py-3">Summary</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredAuditLogs.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-5 py-10 text-center text-sm text-slate-500">
+                            No audit events yet. Sensitive admin actions will appear here.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredAuditLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5 font-mono text-xs text-slate-500">
+                            {new Date(log.createdAt).toLocaleString()}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-semibold text-[#0A1628]">{log.actorName}</p>
+                            <p className="text-xs text-slate-500">{log.actorRole}</p>
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-xs text-[#0E63B0]">
+                            {log.action}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">
+                            {log.entity}
+                            {log.entityId && (
+                              <span className="font-mono text-slate-400"> · {log.entityId}</span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-slate-600">{log.summary}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
           {activeTab === 'reviews' && (
             <div className="space-y-4 max-w-3xl">
               {payload.reviews.map((rev) => (
@@ -1333,9 +3893,35 @@ export default function AdminDashboardPage() {
           )}
 
           {activeTab === 'settings' && (
-            <div className="space-y-6">
-              <div className="grid gap-6 lg:grid-cols-2">
-                {/* 1. Tax, Currency, Default Flat Fee, Gallery Cap & Notifications */}
+            <div className="space-y-5">
+              <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1.5">
+                {[
+                  { id: 'fees' as const, label: 'Tax, Currency & Fees', icon: SlidersHorizontal },
+                  { id: 'payments' as const, label: 'Payment Methods', icon: CreditCard },
+                  { id: 'units' as const, label: 'Units', icon: Ruler },
+                  { id: 'countries' as const, label: 'Countries to Serve', icon: Globe2 },
+                  { id: 'locations' as const, label: 'Local Addresses', icon: MapPin },
+                  { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
+                ].map((sub) => {
+                  const Icon = sub.icon;
+                  const active = settingsSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setSettingsSubTab(sub.id)}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                        active ? 'bg-[#0E63B0] text-white' : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Icon className="size-3.5" />
+                      <span>{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {settingsSubTab === 'fees' && (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1352,20 +3938,21 @@ export default function AdminDashboardPage() {
                       'Tax, currency, platform charge & notification settings saved.'
                     );
                   }}
-                  className="rounded-xl border border-slate-200 bg-white p-6 space-y-5"
+                  className="space-y-5 rounded-xl border border-slate-200 bg-white p-6"
                 >
                   <div>
                     <h2 className="text-base font-semibold text-[#0A1628]">
                       Tax, Default Currency, Platform Fee &amp; Notifications
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      Global defaults for platform reservation charges, tax calculation, photo limits, and notification gateways.
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Platform-wide defaults. Individual countries can override tax and platform fee
+                      in the Countries to Serve tab.
                     </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600">Tax Rate (%)</label>
+                      <label className="block text-xs font-semibold text-slate-600">Default Tax Rate (%)</label>
                       <input
                         type="number"
                         step="0.1"
@@ -1390,18 +3977,36 @@ export default function AdminDashboardPage() {
                         onChange={(e) => setDefaultCurrencyDraft(e.target.value)}
                         className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-sm"
                       >
-                        {(payload.settings.supportedCurrencies ?? ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD']).map(
-                          (curr) => (
-                            <option key={curr} value={curr}>
-                              {curr}
+                        {Array.from(
+                          new Map(
+                            (payload.settings.servedCountries ?? [])
+                              .filter((country) => country.enabled)
+                              .map((country) => [
+                                country.currency,
+                                `${country.currency} (${country.currencySymbol}) — ${country.name}`,
+                              ])
+                          ).entries()
+                        ).map(([code, label]) => (
+                          <option key={code} value={code}>
+                            {label}
+                          </option>
+                        ))}
+                        {defaultCurrencyDraft &&
+                          !(payload.settings.servedCountries ?? []).some(
+                            (country) => country.currency === defaultCurrencyDraft
+                          ) && (
+                            <option value={defaultCurrencyDraft}>
+                              {defaultCurrencyDraft} (not served)
                             </option>
-                          )
-                        )}
+                          )}
                       </select>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Only currencies from enabled served countries are listed.
+                      </p>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600">
-                        Default Platform Charge ($)
+                        Default Platform Charge
                       </label>
                       <input
                         type="number"
@@ -1453,7 +4058,7 @@ export default function AdminDashboardPage() {
                           })
                         }
                       />
-                      <span>Supabase Custom Email appointment confirmations &amp; alerts</span>
+                      <span>Email appointment confirmations &amp; alerts (application SMTP)</span>
                     </label>
                     <label className="flex items-center gap-2">
                       <input
@@ -1513,219 +4118,644 @@ export default function AdminDashboardPage() {
                     type="submit"
                     className="h-10 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
                   >
-                    Save Global Settings
+                    Save Tax &amp; Fee Settings
                   </button>
                 </form>
+              )}
 
-                {/* 2. Global Payment Methods & Service Categories */}
-                <div className="space-y-6">
-                  <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-[#0A1628]">
-                      Global Payment Methods
-                    </h2>
+              {settingsSubTab === 'payments' && (
+                <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Payment Methods</h2>
                     <p className="mt-0.5 text-xs text-slate-500">
                       Enable or disable payment methods available across studios and ReserveMe Wallet.
                     </p>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {['card', 'wallet', 'cash', 'apple_pay', 'upi', 'hsa', 'invoice'].map((pm) => {
-                        const enabled = (payload.settings.availablePaymentMethods ?? []).includes(pm);
-                        return (
-                          <button
-                            key={pm}
-                            type="button"
-                            onClick={() => {
-                              const current = new Set(payload.settings.availablePaymentMethods ?? []);
-                              if (enabled && current.size > 1) {
-                                current.delete(pm);
-                              } else {
-                                current.add(pm);
-                              }
-                              void runAdminMutation(
-                                {
-                                  action: 'update_settings',
-                                  availablePaymentMethods: Array.from(current),
-                                },
-                                'Global payment methods updated.'
-                              );
-                            }}
-                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize transition-colors ${
-                              enabled
-                                ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
-                                : 'border-slate-200 bg-white text-slate-500'
-                            }`}
-                          >
-                            {pm.replace('_', ' ')} {enabled ? '✓' : ''}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-
-                  <section className="rounded-xl border border-slate-200 bg-white p-6">
-                    <h2 className="text-base font-semibold text-[#0A1628]">Service Categories</h2>
-                    <div className="mt-3 divide-y divide-slate-100">
-                      {payload.settings.categories.map((cat) => (
-                        <div key={cat} className="flex items-center justify-between py-2 text-sm">
-                          <span className="font-medium text-[#0A1628]">{cat}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void runAdminMutation({ action: 'remove_category', category: cat })
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {['card', 'wallet', 'cash', 'apple_pay', 'upi', 'hsa', 'invoice'].map((pm) => {
+                      const enabled = (payload.settings.availablePaymentMethods ?? []).includes(pm);
+                      return (
+                        <button
+                          key={pm}
+                          type="button"
+                          onClick={() => {
+                            const current = new Set(payload.settings.availablePaymentMethods ?? []);
+                            if (enabled && current.size > 1) {
+                              current.delete(pm);
+                            } else {
+                              current.add(pm);
                             }
-                            className="text-xs text-slate-500 hover:text-red-600"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!newCategory.trim()) return;
-                        void runAdminMutation(
-                          { action: 'add_category', category: newCategory },
-                          'Category added.'
-                        ).then(() => setNewCategory(''));
-                      }}
-                      className="mt-4 flex gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={newCategory}
-                        onChange={(e) => setNewCategory(e.target.value)}
-                        placeholder="New category..."
-                        className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>Add</span>
-                      </button>
-                    </form>
-                  </section>
-                </div>
-              </div>
+                            void runAdminMutation(
+                              {
+                                action: 'update_settings',
+                                availablePaymentMethods: Array.from(current),
+                              },
+                              'Global payment methods updated.'
+                            );
+                          }}
+                          className={`rounded-lg border px-3.5 py-2 text-xs font-semibold capitalize transition-colors ${
+                            enabled
+                              ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
+                              : 'border-slate-200 bg-white text-slate-500'
+                          }`}
+                        >
+                          {pm.replace('_', ' ')} {enabled ? '✓' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
-              {/* 3. Cascading Local Address Setup (Country -> State -> District -> Landmark) */}
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              {settingsSubTab === 'units' && (
+                <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-6">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Display Units</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      How distances, times and money are rendered across the marketplace.
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Distance Unit</label>
+                      <select
+                        value={payload.settings.units?.distanceUnit ?? 'km'}
+                        onChange={(e) =>
+                          void runAdminMutation(
+                            { action: 'update_units', distanceUnit: e.target.value },
+                            'Distance unit updated.'
+                          )
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                      >
+                        <option value="km">Kilometres (km)</option>
+                        <option value="mi">Miles (mi)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Time Format</label>
+                      <select
+                        value={payload.settings.units?.timeFormat ?? '12h'}
+                        onChange={(e) =>
+                          void runAdminMutation(
+                            { action: 'update_units', timeFormat: e.target.value },
+                            'Time format updated.'
+                          )
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                      >
+                        <option value="12h">12-hour (2:30 PM)</option>
+                        <option value="24h">24-hour (14:30)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">Currency Display</label>
+                      <select
+                        value={payload.settings.units?.currencyDisplay ?? 'symbol'}
+                        onChange={(e) =>
+                          void runAdminMutation(
+                            { action: 'update_units', currencyDisplay: e.target.value },
+                            'Currency display updated.'
+                          )
+                        }
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                      >
+                        <option value="symbol">Symbol (₹1,200)</option>
+                        <option value="code">Currency code (INR 1,200)</option>
+                      </select>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {settingsSubTab === 'countries' && (
+                <div className="space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-6">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-semibold text-[#0A1628]">Countries to Serve</h2>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          Only enabled countries appear in the registration form. Each country maps to
+                          a currency (auto-applied at signup), tax rate and platform fee.
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-[#0E63B0]">
+                        {(payload.settings.servedCountries ?? []).filter((c) => c.enabled).length}{' '}
+                        active
+                      </span>
+                    </div>
+
+                    <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
+                          <tr>
+                            <th className="px-4 py-2.5">Country</th>
+                            <th className="px-4 py-2.5">Code</th>
+                            <th className="px-4 py-2.5">Currency</th>
+                            <th className="px-4 py-2.5">Dial</th>
+                            <th className="px-4 py-2.5">Tax %</th>
+                            <th className="px-4 py-2.5">Platform Fee</th>
+                            <th className="px-4 py-2.5">Status</th>
+                            <th className="px-4 py-2.5 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(payload.settings.servedCountries ?? []).map((country) => (
+                            <tr key={country.code} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-2.5 font-semibold text-[#0A1628]">
+                                {country.name}
+                                {country.isDefault && (
+                                  <span className="ml-2 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    default
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">{country.code}</td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">
+                                {country.currency} {country.currencySymbol}
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-slate-500">
+                                {country.dialCode || '—'}
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">
+                                {country.taxPercent}%
+                              </td>
+                              <td className="px-4 py-2.5 font-mono text-slate-600">
+                                {(country.platformFeeCents / 100).toFixed(2)}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                <span
+                                  className={
+                                    country.enabled
+                                      ? 'font-semibold text-[#0D9488]'
+                                      : 'font-semibold text-slate-400'
+                                  }
+                                >
+                                  {country.enabled ? 'Enabled' : 'Disabled'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runAdminMutation(
+                                        {
+                                          action: 'update_served_country',
+                                          countryCode: country.code,
+                                          countryEnabled: !country.enabled,
+                                        },
+                                        `${country.name} ${country.enabled ? 'disabled' : 'enabled'}.`
+                                      )
+                                    }
+                                    className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-[#0A1628] hover:bg-slate-50"
+                                  >
+                                    {country.enabled ? 'Disable' : 'Enable'}
+                                  </button>
+                                  {!country.isDefault && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void runAdminMutation(
+                                          {
+                                            action: 'set_default_country',
+                                            countryCode: country.code,
+                                          },
+                                          `${country.name} set as default market.`
+                                        )
+                                      }
+                                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-[#0E63B0] hover:bg-sky-50"
+                                    >
+                                      Make default
+                                    </button>
+                                  )}
+                                  {!country.isDefault && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void runAdminMutation(
+                                          {
+                                            action: 'remove_served_country',
+                                            countryCode: country.code,
+                                          },
+                                          `${country.name} removed from served countries.`
+                                        )
+                                      }
+                                      aria-label={`Remove ${country.name}`}
+                                      className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    >
+                                      <Trash2 className="size-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runAdminMutation(
+                        {
+                          action: 'add_served_country',
+                          countryCode: newCountryCode,
+                          countryName: newCountryName,
+                          countryCurrency: newCountryCurrency,
+                          countryCurrencySymbol: newCountrySymbol,
+                          countryDialCode: newCountryDial,
+                          countryTimezone: newCountryTimezone,
+                          countryTaxPercent: Number(newCountryTax || 0),
+                          countryPlatformFeeCents: Math.round(Number(newCountryFee || 0) * 100),
+                        },
+                        `${newCountryName || 'Country'} added to served countries.`
+                      ).then((res) => {
+                        if (res) {
+                          setNewCountryCode('');
+                          setNewCountryName('');
+                          setNewCountryCurrency('');
+                          setNewCountrySymbol('');
+                          setNewCountryDial('');
+                          setNewCountryTimezone('');
+                        }
+                      });
+                    }}
+                    className="space-y-4 rounded-xl border border-slate-200 bg-white p-6"
+                  >
+                    <div>
+                      <h2 className="text-base font-semibold text-[#0A1628]">Add a Country</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Add a new market later without code changes. It becomes available in the
+                        registration country list immediately.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">ISO Code</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={2}
+                          value={newCountryCode}
+                          onChange={(e) => setNewCountryCode(e.target.value.toUpperCase())}
+                          placeholder="LK"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Country Name</label>
+                        <input
+                          type="text"
+                          required
+                          value={newCountryName}
+                          onChange={(e) => setNewCountryName(e.target.value)}
+                          placeholder="Sri Lanka"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Currency</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={3}
+                          value={newCountryCurrency}
+                          onChange={(e) => setNewCountryCurrency(e.target.value.toUpperCase())}
+                          placeholder="LKR"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Symbol</label>
+                        <input
+                          type="text"
+                          value={newCountrySymbol}
+                          onChange={(e) => setNewCountrySymbol(e.target.value)}
+                          placeholder="Rs"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Dial Code</label>
+                        <input
+                          type="text"
+                          value={newCountryDial}
+                          onChange={(e) => setNewCountryDial(e.target.value)}
+                          placeholder="+94"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Timezone</label>
+                        <input
+                          type="text"
+                          value={newCountryTimezone}
+                          onChange={(e) => setNewCountryTimezone(e.target.value)}
+                          placeholder="Asia/Colombo"
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Tax %</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          value={newCountryTax}
+                          onChange={(e) => setNewCountryTax(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">Platform Fee</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          value={newCountryFee}
+                          onChange={(e) => setNewCountryFee(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                    >
+                      <Plus className="size-3.5" />
+                      <span>Add Country</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {settingsSubTab === 'locations' && (
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
                   <div>
                     <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
                       <MapPin className="size-4 text-[#0E63B0]" />
                       <span>Local Address Registry (Country → State → District → Landmark)</span>
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Powers cascading location dropdowns in Find a Pro search and Professional Studio profiles.
+                      Powers cascading location dropdowns in Find a Pro search and Professional Studio
+                      profiles.
                     </p>
                   </div>
-                </div>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void runAdminMutation(
-                      {
-                        action: 'add_local_address',
-                        country: addrCountry,
-                        state: addrState,
-                        district: addrDistrict,
-                        landmark: addrLandmark,
-                      },
-                      'Local address hierarchy added.'
-                    ).then((res) => {
-                      if (res) {
-                        setAddrLandmark('');
-                      }
-                    });
-                  }}
-                  className="mt-4 grid gap-3 sm:grid-cols-5"
-                >
-                  <input
-                    type="text"
-                    required
-                    value={addrCountry}
-                    onChange={(e) => setAddrCountry(e.target.value)}
-                    placeholder="Country (e.g. United States)"
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={addrState}
-                    onChange={(e) => setAddrState(e.target.value)}
-                    placeholder="State (e.g. California)"
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={addrDistrict}
-                    onChange={(e) => setAddrDistrict(e.target.value)}
-                    placeholder="District / City (e.g. San Francisco)"
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={addrLandmark}
-                    onChange={(e) => setAddrLandmark(e.target.value)}
-                    placeholder="Landmark / Area (e.g. Mission District)"
-                    className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runAdminMutation(
+                        {
+                          action: 'add_local_address',
+                          country: addrCountry,
+                          state: addrState,
+                          district: addrDistrict,
+                          landmark: addrLandmark,
+                        },
+                        'Local address hierarchy added.'
+                      ).then((res) => {
+                        if (res) {
+                          setAddrLandmark('');
+                        }
+                      });
+                    }}
+                    className="mt-4 grid gap-3 sm:grid-cols-5"
                   >
-                    <Plus className="size-3.5" />
-                    <span>Add Address</span>
-                  </button>
-                </form>
+                    <input
+                      type="text"
+                      required
+                      value={addrCountry}
+                      onChange={(e) => setAddrCountry(e.target.value)}
+                      placeholder="Country (e.g. India)"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={addrState}
+                      onChange={(e) => setAddrState(e.target.value)}
+                      placeholder="State (e.g. Bagmati)"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={addrDistrict}
+                      onChange={(e) => setAddrDistrict(e.target.value)}
+                      placeholder="District / City (e.g. Kathmandu)"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={addrLandmark}
+                      onChange={(e) => setAddrLandmark(e.target.value)}
+                      placeholder="Landmark / Area (e.g. New Baneshwar)"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                    >
+                      <Plus className="size-3.5" />
+                      <span>Add Address</span>
+                    </button>
+                  </form>
 
-                <div className="mt-5 overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
-                      <tr>
-                        <th className="px-4 py-2.5">Country</th>
-                        <th className="px-4 py-2.5">State</th>
-                        <th className="px-4 py-2.5">District</th>
-                        <th className="px-4 py-2.5">Landmark</th>
-                        <th className="px-4 py-2.5 text-right">Remove</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {payload.localAddresses.map((loc) => (
-                        <tr key={loc.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5 font-medium text-[#0A1628]">{loc.country}</td>
-                          <td className="px-4 py-2.5 text-slate-600">{loc.state}</td>
-                          <td className="px-4 py-2.5 text-slate-600">{loc.district}</td>
-                          <td className="px-4 py-2.5 font-semibold text-[#0E63B0]">{loc.landmark}</td>
-                          <td className="px-4 py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void runAdminMutation(
-                                  { action: 'remove_local_address', localAddressId: loc.id },
-                                  'Address removed.'
+                  <div className="mt-5 overflow-x-auto rounded-lg border border-slate-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500">
+                        <tr>
+                          <th className="px-4 py-2.5">Country</th>
+                          <th className="px-4 py-2.5">State</th>
+                          <th className="px-4 py-2.5">District</th>
+                          <th className="px-4 py-2.5">Landmark</th>
+                          <th className="px-4 py-2.5 text-right">Remove</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {payload.localAddresses.map((loc) => (
+                          <tr key={loc.id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-2.5 font-medium text-[#0A1628]">{loc.country}</td>
+                            <td className="px-4 py-2.5 text-slate-600">{loc.state}</td>
+                            <td className="px-4 py-2.5 text-slate-600">{loc.district}</td>
+                            <td className="px-4 py-2.5 font-semibold text-[#0E63B0]">{loc.landmark}</td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void runAdminMutation(
+                                    { action: 'remove_local_address', localAddressId: loc.id },
+                                    'Address removed.'
+                                  )
+                                }
+                                aria-label={`Remove ${loc.landmark}`}
+                                className="inline-flex items-center text-slate-400 hover:text-red-600"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {settingsSubTab === 'security' && (() => {
+                const policy = payload.settings.twoFactorPolicy;
+                const savePolicy = (next: typeof policy, message: string) =>
+                  void runAdminMutation(
+                    { action: 'update_settings', twoFactorPolicy: next },
+                    message
+                  );
+                return (
+                  <div className="space-y-5">
+                    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="text-base font-semibold text-[#0A1628]">
+                            Two-Step Authentication Policy
+                          </h2>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            When enabled, users enter a second factor (emailed code or authenticator
+                            app) after their password. Enforced roles always get a challenge, even
+                            before they finish setup.
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
+                            policy.enabled
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {policy.enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+
+                      <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                        <span>
+                          <span className="block text-sm font-semibold text-[#0A1628]">
+                            Enable two-step authentication
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            Master switch for the whole platform. Disabling it also pauses every
+                            account&apos;s second factor.
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={policy.enabled}
+                          onChange={(e) =>
+                            savePolicy(
+                              { ...policy, enabled: e.target.checked },
+                              e.target.checked
+                                ? 'Two-step authentication enabled.'
+                                : 'Two-step authentication disabled.'
+                            )
+                          }
+                          className="size-5"
+                        />
+                      </label>
+
+                      <div>
+                        <p className="text-xs font-semibold text-slate-600">
+                          Allowed verification methods
+                        </p>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                          <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={policy.methods.email}
+                              onChange={(e) =>
+                                savePolicy(
+                                  {
+                                    ...policy,
+                                    methods: { ...policy.methods, email: e.target.checked },
+                                  },
+                                  'Verification methods updated.'
                                 )
                               }
-                              aria-label={`Remove ${loc.landmark}`}
-                              className="inline-flex items-center text-slate-400 hover:text-red-600"
+                            />
+                            Email one-time code
+                          </label>
+                          <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={policy.methods.authenticator}
+                              onChange={(e) =>
+                                savePolicy(
+                                  {
+                                    ...policy,
+                                    methods: {
+                                      ...policy.methods,
+                                      authenticator: e.target.checked,
+                                    },
+                                  },
+                                  'Verification methods updated.'
+                                )
+                              }
+                            />
+                            Authenticator app (TOTP)
+                          </label>
+                        </div>
+                        {!policy.methods.email && !policy.methods.authenticator && (
+                          <p className="mt-2 text-[11px] font-medium text-amber-700">
+                            At least one method should stay enabled, otherwise no second factor can
+                            be verified.
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="text-xs font-semibold text-slate-600">
+                          Require a second factor for
+                        </p>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                          {(['admin', 'professional', 'customer'] as const).map((role) => (
+                            <label
+                              key={role}
+                              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700"
                             >
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+                              <input
+                                type="checkbox"
+                                checked={policy.requireFor[role]}
+                                onChange={(e) =>
+                                  savePolicy(
+                                    {
+                                      ...policy,
+                                      requireFor: {
+                                        ...policy.requireFor,
+                                        [role]: e.target.checked,
+                                      },
+                                    },
+                                    `Two-step requirement updated for ${role}s.`
+                                  )
+                                }
+                              />
+                              {role === 'admin' ? 'Admins' : `${role}s`}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </section>
+
+                    <AccountSecurity />
+                  </div>
+                );
+              })()}
 
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2 text-xs text-slate-600">
-                <p className="font-semibold text-[#0A1628]">Supabase Backend &amp; Custom Email</p>
+                <p className="font-semibold text-[#0A1628]">Supabase Backend &amp; Application SMTP</p>
                 <p>
                   Supabase Project:{' '}
                   <span className="font-mono font-semibold text-[#0A1628]">
@@ -1733,11 +4763,21 @@ export default function AdminDashboardPage() {
                   </span>
                 </p>
                 <p>
-                  Configure <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
-                  <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>,{' '}
-                  <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code>, and{' '}
-                  <code className="font-mono">SUPABASE_EMAIL_FUNCTION</code> to route database writes and emails directly through Supabase.
+                  Database writes use <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
+                  <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>, and{' '}
+                  <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> when configured. Email
+                  (OTP codes, notifications, credentials, and marketing) is delivered by the
+                  application SMTP transport configured in the Email &amp; SMTP tab or through{' '}
+                  <code className="font-mono">SMTP_*</code> variables in <code>.env</code>.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('smtp')}
+                  className="mt-1 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                >
+                  <Server className="size-3.5 text-[#0E63B0]" />
+                  <span>Open Email &amp; SMTP Setup</span>
+                </button>
               </section>
             </div>
           )}
@@ -2065,6 +5105,260 @@ export default function AdminDashboardPage() {
           </form>
         </div>
       )}
+
+      {addProviderOpen && payload && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1628]/45 p-4">
+          <form
+            onSubmit={handleAddProviderSubmit}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#0A1628]">Add New Provider</h3>
+                <p className="text-xs text-slate-500">
+                  Creates a professional login and profile. Credentials can be emailed instantly.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddProviderOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Owner Name</label>
+                <input
+                  required
+                  type="text"
+                  value={newUserName}
+                  onChange={(e) => setNewUserName(e.target.value)}
+                  placeholder="Elena Rossi"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Email</label>
+                <input
+                  required
+                  type="email"
+                  value={newUserEmail}
+                  onChange={(e) => setNewUserEmail(e.target.value)}
+                  placeholder="owner@studio.com"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Business Name</label>
+                <input
+                  required
+                  type="text"
+                  value={newProBusinessName}
+                  onChange={(e) => setNewProBusinessName(e.target.value)}
+                  placeholder="Glow Hair Studio"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Category</label>
+                <select
+                  value={newProCategory}
+                  onChange={(e) => setNewProCategory(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                >
+                  {payload.settings.categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Neighborhood</label>
+                <input
+                  type="text"
+                  value={newProNeighborhood}
+                  onChange={(e) => setNewProNeighborhood(e.target.value)}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Temporary Password</label>
+                <div className="mt-1 flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setNewUserPassword(generateReadablePassword())}
+                    className="shrink-0 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+              <input
+                type="checkbox"
+                checked={sendCredentialsEmail}
+                onChange={(e) => setSendCredentialsEmail(e.target.checked)}
+              />
+              Email login credentials to the provider (uses the SMTP configuration)
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddProviderOpen(false)}
+                className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-9 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+              >
+                Create Provider
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {commissionEditorId && payload && (() => {
+        const pro = payload.professionals.find((p) => p.id === commissionEditorId);
+        const currency = pro?.currency || payload.settings.defaultCurrency;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1628]/45 p-4">
+            <form
+              onSubmit={handleSaveCommissionConfig}
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-base font-semibold text-[#0A1628]">
+                    Commission Setup · {pro?.businessName ?? 'Provider'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Billing currency: <span className="font-mono">{currency}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCommissionEditorId(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Billing Model</label>
+                <div className="mt-1.5 flex rounded-lg bg-slate-100 p-1">
+                  {(['per_reservation', 'monthly_rental'] as const).map((model) => (
+                    <button
+                      key={model}
+                      type="button"
+                      onClick={() => setCmModel(model)}
+                      className={`flex-1 rounded-md px-3 py-1.5 text-xs font-semibold ${
+                        cmModel === model ? 'bg-white text-[#0A1628] shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      {model === 'per_reservation' ? 'Per reservation' : 'Monthly rental'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {cmModel === 'per_reservation' ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Commission (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min={0}
+                      max={100}
+                      value={cmPercent}
+                      onChange={(e) => setCmPercent(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Flat fee per booking ({currency})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      value={cmFlat}
+                      onChange={(e) => setCmFlat(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                    />
+                  </div>
+                  <p className="sm:col-span-2 text-[11px] text-slate-500">
+                    Charges are recorded automatically when a booking is completed and paid. Percent
+                    and flat fee can be combined.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Monthly platform rental ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min={0}
+                    value={cmMonthly}
+                    onChange={(e) => setCmMonthly(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                  />
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    A due charge is generated automatically at the start of every month until settled.
+                  </p>
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={cmActive}
+                  onChange={(e) => setCmActive(e.target.checked)}
+                />
+                Commission plan active
+              </label>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCommissionEditorId(null)}
+                  className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                >
+                  Save Plan
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </WorkspaceShell>
   );
 }

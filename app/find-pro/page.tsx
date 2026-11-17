@@ -37,6 +37,7 @@ function FindProContent() {
 
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [distanceUnit, setDistanceUnit] = useState<'km' | 'mi'>('km');
   const [localAddresses, setLocalAddresses] = useState<LocalAddressEntry[]>([]);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,12 +123,16 @@ function FindProContent() {
       professionals: ProfessionalProfile[];
       categories: string[];
       localAddresses?: LocalAddressEntry[];
+      distanceUnit?: 'km' | 'mi';
     }>(requestUrl, { signal: controller.signal })
       .then(({ data }) => {
         setError(null);
         setProfessionals(data.professionals ?? []);
         if (Array.isArray(data.categories)) setCategories(data.categories);
         if (Array.isArray(data.localAddresses)) setLocalAddresses(data.localAddresses);
+        if (data.distanceUnit === 'km' || data.distanceUnit === 'mi') {
+          setDistanceUnit(data.distanceUnit);
+        }
         setLoadedUrl(requestUrl);
       })
       .catch((err) => {
@@ -463,10 +468,12 @@ function FindProContent() {
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>{pro.landmark || pro.neighborhood}</span>
-                          {typeof pro.distanceMiles === 'number' && (
+                          {typeof pro.distance === 'number' && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span>{pro.distanceMiles} mi</span>
+                              <span>
+                                {pro.distance} {distanceUnit}
+                              </span>
                             </>
                           )}
                         </div>

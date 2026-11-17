@@ -1,3 +1,5 @@
+import { beginLoading, endLoading } from './loading-bus';
+
 export interface CacheEntry<T> {
   data: T;
   timestamp: number;
@@ -13,6 +15,8 @@ export async function fastFetch<T>(
     ttlMs?: number;
     forceRefresh?: boolean;
     signal?: AbortSignal;
+    /** Skip the global loading overlay (used for background prefetch). */
+    silent?: boolean;
   }
 ): Promise<{ data: T; fromCache: boolean; durationMs: number }> {
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
@@ -33,6 +37,7 @@ export async function fastFetch<T>(
   }
 
   const started = performance.now();
+  if (!options?.silent) beginLoading();
   const promise = fetch(url, {
     signal: options?.signal,
     headers: { Accept: 'application/json' },
@@ -44,6 +49,10 @@ export async function fastFetch<T>(
     responseCache.set(url, { data: json, timestamp: Date.now() });
     return json as T;
   });
+
+  if (!options?.silent) {
+    promise.catch(() => undefined).finally(endLoading);
+  }
 
   inFlightRequests.set(url, promise);
   try {
@@ -62,7 +71,7 @@ export function prefetchUrl(url: string): void {
   const cached = responseCache.get(url);
   if (cached && Date.now() - cached.timestamp < DEFAULT_TTL_MS) return;
   if (inFlightRequests.has(url)) return;
-  void fastFetch(url).catch(() => undefined);
+  void fastFetch(url, { silent: true }).catch(() => undefined);
 }
 
 export function invalidateCache(prefix?: string): void {
@@ -83,17 +92,22 @@ export async function mutateApi<T>(
   body: unknown,
   invalidatePrefixes: string[] = []
 ): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const json = await res.json();
-  if (!res.ok) {
-    throw new Error(json?.error || `Action failed (${res.status})`);
+  beginLoading();
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json?.error || `Action failed (${res.status})`);
+    }
+    for (const prefix of invalidatePrefixes) {
+      invalidateCache(prefix);
+    }
+    return json as T;
+  } finally {
+    endLoading();
   }
-  for (const prefix of invalidatePrefixes) {
-    invalidateCache(prefix);
-  }
-  return json as T;
 }

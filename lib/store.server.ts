@@ -3,17 +3,26 @@ import path from 'node:path';
 import { hashPassword, verifyPassword } from './auth-crypto.server';
 import { getSupabaseAdmin } from './supabase.server';
 import type {
+  AuditLogRecord,
   BookingRecord,
   BookingStatus,
   ClientCrmRecord,
+  CommissionCharge,
   EmailLogRecord,
   LocalAddressEntry,
   PlatformSettings,
   ProfessionalProfile,
+  ProviderCommissionConfig,
+  ProviderSubscription,
   ReviewRecord,
+  ServedCountry,
   ServiceItem,
+  SubscriptionPlan,
+  SubscriptionStatus,
+  TwoFactorSecretRecord,
   UserAccount,
   UserRole,
+  UserTwoFactorState,
   WalletTransaction,
   WeeklySlot,
   WhatsappLogRecord,
@@ -31,6 +40,13 @@ interface ReserveStore {
   savedProvidersByCustomer: Record<string, string[]>;
   settings: PlatformSettings;
   blogs: BlogPost[];
+  subscriptionPlans: SubscriptionPlan[];
+  providerSubscriptions: ProviderSubscription[];
+  auditLogs: AuditLogRecord[];
+  commissionConfigs: ProviderCommissionConfig[];
+  commissionCharges: CommissionCharge[];
+  /** Server-only two-step secrets (TOTP seed / recovery codes) keyed by user id. */
+  twoFactorSecrets: Record<string, TwoFactorSecretRecord>;
   version: number;
 }
 
@@ -45,6 +61,96 @@ const DEFAULT_HOURS: WeeklySlot[] = [
   { weekday: 5, label: 'Friday', enabled: true, startTime: '09:00', endTime: '17:30' },
   { weekday: 6, label: 'Saturday', enabled: true, startTime: '10:00', endTime: '16:00' },
 ];
+
+/**
+ * Markets served by default. Admin can add/remove countries in
+ * Settings → Countries to Serve; registration is restricted to enabled entries.
+ * India and Nepal are the launch markets.
+ */
+export const DEFAULT_SERVED_COUNTRIES: ServedCountry[] = [
+  {
+    code: 'IN',
+    name: 'India',
+    currency: 'INR',
+    currencySymbol: '₹',
+    dialCode: '+91',
+    timezone: 'Asia/Kolkata',
+    taxPercent: 18,
+    platformFeeCents: 5000,
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    code: 'NP',
+    name: 'Nepal',
+    currency: 'NPR',
+    currencySymbol: '₨',
+    dialCode: '+977',
+    timezone: 'Asia/Kathmandu',
+    taxPercent: 13,
+    platformFeeCents: 8000,
+    enabled: true,
+    isDefault: false,
+  },
+];
+
+/** Enabled served countries, in display order (default market first). */
+export function getServedCountries(): ServedCountry[] {
+  const countries = getStore().settings.servedCountries ?? DEFAULT_SERVED_COUNTRIES;
+  return [...countries]
+    .filter((country) => country.enabled)
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+}
+
+export function findServedCountry(code?: string | null): ServedCountry | null {
+  if (!code) return null;
+  const normalized = code.trim().toLowerCase();
+  const countries = getStore().settings.servedCountries ?? DEFAULT_SERVED_COUNTRIES;
+  return (
+    countries.find(
+      (country) =>
+        country.code.toLowerCase() === normalized || country.name.toLowerCase() === normalized
+    ) ?? null
+  );
+}
+
+export function isCountryServed(code?: string | null): boolean {
+  const country = findServedCountry(code);
+  return Boolean(country?.enabled);
+}
+
+export function getDefaultServedCountry(): ServedCountry | null {
+  const countries = getStore().settings.servedCountries ?? DEFAULT_SERVED_COUNTRIES;
+  const enabled = countries.filter((country) => country.enabled);
+  return enabled.find((country) => country.isDefault) ?? enabled[0] ?? null;
+}
+
+/**
+ * Country → pricing algorithm.
+ * Resolves the currency, tax rate and flat platform fee for a market,
+ * falling back to global platform settings when the country is unknown.
+ */
+export function resolveCountryPricing(countryCode?: string | null): {
+  countryCode: string;
+  currency: string;
+  currencySymbol: string;
+  taxPercent: number;
+  platformFeeCents: number;
+} {
+  const settings = getStore().settings;
+  const country = findServedCountry(countryCode) ?? getDefaultServedCountry();
+  return {
+    countryCode: country?.code ?? '',
+    currency: country?.currency ?? settings.defaultCurrency,
+    currencySymbol: country?.currencySymbol ?? '',
+    taxPercent:
+      typeof country?.taxPercent === 'number' ? country.taxPercent : settings.taxPercent,
+    platformFeeCents:
+      typeof country?.platformFeeCents === 'number'
+        ? country.platformFeeCents
+        : settings.defaultPlatformFeeCents,
+  };
+}
 
 export const DEFAULT_LOCAL_ADDRESSES: LocalAddressEntry[] = [
   {
@@ -1137,13 +1243,35 @@ function createSeedStore(): ReserveStore {
     whatsappSenderNumber: '+1 (415) 555-0100',
     autoNotifyNextQueue: true,
     autoApproveProviders: false,
-    defaultCity: 'San Francisco, CA',
-    defaultCurrency: 'USD',
-    supportedCurrencies: ['USD', 'INR', 'EUR', 'GBP', 'CAD', 'AUD'],
+    defaultCity: 'Kathmandu, Nepal',
+    defaultCurrency: 'INR',
+    supportedCurrencies: ['INR', 'NPR'],
     defaultPlatformFeeCents: 500,
     maxGalleryImagesPerPro: 6,
     availablePaymentMethods: ['card', 'wallet', 'cash', 'apple_pay', 'upi', 'hsa', 'invoice'],
+    twoFactorPolicy: {
+      enabled: false,
+      methods: { email: true, authenticator: true },
+      requireFor: { admin: false, professional: false, customer: false },
+    },
     localAddresses: DEFAULT_LOCAL_ADDRESSES,
+    servedCountries: DEFAULT_SERVED_COUNTRIES.map((country) => ({ ...country })),
+    units: {
+      distanceUnit: 'km',
+      timeFormat: '12h',
+      currencyDisplay: 'symbol',
+    },
+    smtp: {
+      enabled: false,
+      host: '',
+      port: 587,
+      secure: false,
+      username: '',
+      password: '',
+      fromName: 'ReserveMe',
+      fromEmail: '',
+      replyTo: '',
+    },
   };
 
   const defaultDemoHash = hashPassword('Reserve123!');
@@ -1160,7 +1288,7 @@ function createSeedStore(): ReserveStore {
       subject: 'Booking Confirmed: Signature Architectural Cut & Finish',
       template: 'booking_confirmed',
       bodyPreview: 'Your visit with Atelier Vance Hair & Color is confirmed for tomorrow at 2:30 PM.',
-      provider: 'supabase',
+      provider: 'smtp',
       deliveryStatus: 'sent',
       createdAt: '2026-11-11T16:12:05Z',
     },
@@ -1171,7 +1299,7 @@ function createSeedStore(): ReserveStore {
       subject: 'New Appointment Scheduled — Maya Lin',
       template: 'booking_confirmed',
       bodyPreview: 'Maya Lin reserved Signature Architectural Cut & Finish tomorrow at 2:30 PM.',
-      provider: 'supabase',
+      provider: 'smtp',
       deliveryStatus: 'sent',
       createdAt: '2026-11-11T16:12:06Z',
     },
@@ -1204,6 +1332,190 @@ function createSeedStore(): ReserveStore {
     },
   ];
 
+  const subscriptionPlans: SubscriptionPlan[] = [
+    {
+      id: 'plan-starter',
+      name: 'Starter',
+      priceCentsPerMonth: 0,
+      priceCentsPerYear: 0,
+      features: ['Verified map pin', 'Up to 3 services', 'Online bookings'],
+      limits: {
+        staffCount: 1,
+        servicesCount: 3,
+        bookingVolume: 50,
+        reportsEnabled: false,
+        smsEnabled: false,
+        storageGb: 1,
+      },
+    },
+    {
+      id: 'plan-pro',
+      name: 'Independent Pro',
+      priceCentsPerMonth: 2900,
+      priceCentsPerYear: 29000,
+      features: ['Unlimited services', 'Deliver Service POS', 'Client CRM', 'Review replies'],
+      limits: {
+        staffCount: 5,
+        servicesCount: 20,
+        bookingVolume: 500,
+        reportsEnabled: true,
+        smsEnabled: true,
+        storageGb: 10,
+      },
+    },
+    {
+      id: 'plan-studio',
+      name: 'Multi-Studio Operator',
+      priceCentsPerMonth: 8900,
+      priceCentsPerYear: 89000,
+      features: ['Multi-provider governance', 'Advanced reports', 'Priority support'],
+      limits: {
+        staffCount: 25,
+        servicesCount: 100,
+        bookingVolume: 3000,
+        reportsEnabled: true,
+        smsEnabled: true,
+        storageGb: 100,
+      },
+    },
+  ];
+
+  const providerSubscriptions: ProviderSubscription[] = [
+    {
+      id: 'sub-elena',
+      providerId: 'pro-elena',
+      providerBusinessName: 'Atelier Vance Hair & Color',
+      planId: 'plan-pro',
+      planName: 'Independent Pro',
+      billingCycle: 'monthly',
+      status: 'active',
+      startedAt: '2026-08-01T10:00:00Z',
+      renewsAt: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'sub-marcus',
+      providerId: 'pro-marcus',
+      providerBusinessName: 'Kinetix Sports Rehab & PT',
+      planId: 'plan-pro',
+      planName: 'Independent Pro',
+      billingCycle: 'yearly',
+      status: 'active',
+      startedAt: '2026-06-15T10:00:00Z',
+      renewsAt: '2027-06-15T10:00:00Z',
+    },
+    {
+      id: 'sub-sophia',
+      providerId: 'pro-sophia',
+      providerBusinessName: 'Mercer Frame Creative Studio',
+      planId: 'plan-starter',
+      planName: 'Starter',
+      billingCycle: 'monthly',
+      status: 'expired',
+      startedAt: '2026-07-01T10:00:00Z',
+      renewsAt: '2026-08-01T10:00:00Z',
+    },
+    {
+      id: 'sub-david',
+      providerId: 'pro-david',
+      providerBusinessName: 'Form & Tempo Movement Lab',
+      planId: 'plan-pro',
+      planName: 'Independent Pro',
+      billingCycle: 'monthly',
+      status: 'suspended',
+      startedAt: '2026-09-01T10:00:00Z',
+      renewsAt: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'sub-priya',
+      providerId: 'pro-priya',
+      providerBusinessName: 'Solace Skin & Dermal Lab',
+      planId: 'plan-studio',
+      planName: 'Multi-Studio Operator',
+      billingCycle: 'yearly',
+      status: 'active',
+      startedAt: '2026-10-01T10:00:00Z',
+      renewsAt: '2027-10-01T10:00:00Z',
+    },
+    {
+      id: 'sub-lucas',
+      providerId: 'pro-lucas',
+      providerBusinessName: 'Cedar Sound Studio & Lessons',
+      planId: 'plan-starter',
+      planName: 'Starter',
+      billingCycle: 'monthly',
+      status: 'cancelled',
+      startedAt: '2026-08-20T10:00:00Z',
+      renewsAt: '2026-09-20T10:00:00Z',
+    },
+  ];
+
+  const auditLogs: AuditLogRecord[] = [];
+
+  const commissionConfigs: ProviderCommissionConfig[] = [
+    {
+      providerId: 'pro-elena',
+      model: 'per_reservation',
+      percentBps: 1000,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 0,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+    {
+      providerId: 'pro-marcus',
+      model: 'monthly_rental',
+      percentBps: 0,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 25000,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+    {
+      providerId: 'pro-sophia',
+      model: 'per_reservation',
+      percentBps: 800,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 0,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+    {
+      providerId: 'pro-david',
+      model: 'per_reservation',
+      percentBps: 1200,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 0,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+    {
+      providerId: 'pro-priya',
+      model: 'monthly_rental',
+      percentBps: 0,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 35000,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+    {
+      providerId: 'pro-lucas',
+      model: 'per_reservation',
+      percentBps: 700,
+      perReservationFeeCents: 0,
+      monthlyFeeCents: 0,
+      currency: 'USD',
+      active: true,
+      updatedAt: '2026-11-01T09:00:00Z',
+    },
+  ];
+
+  const commissionCharges: CommissionCharge[] = [];
+
   return {
     users,
     passwordHashes,
@@ -1213,6 +1525,12 @@ function createSeedStore(): ReserveStore {
     emailLogs,
     whatsappLogs,
     blogs,
+    subscriptionPlans,
+    providerSubscriptions,
+    auditLogs,
+    commissionConfigs,
+    commissionCharges,
+    twoFactorSecrets: {},
     savedProvidersByCustomer: {
       'user-customer-1': ['pro-elena', 'pro-priya'],
       'user-customer-2': ['pro-david'],
@@ -1228,15 +1546,57 @@ const globalForStore = globalThis as typeof globalThis & {
 
 function hydrateStore(parsed: ReserveStore): ReserveStore {
   const seed = createSeedStore();
+
+  const servedCountries =
+    Array.isArray(parsed.settings?.servedCountries) && parsed.settings.servedCountries.length > 0
+      ? parsed.settings.servedCountries
+      : seed.settings.servedCountries;
+
+  // Only currencies of served markets are valid for the marketplace.
+  const supportedCurrencies = Array.from(
+    new Set(servedCountries.map((country) => country.currency))
+  );
+
+  const defaultMarket =
+    servedCountries.find((country) => country.isDefault) ?? servedCountries[0] ?? null;
+
+  const requestedDefaultCurrency = parsed.settings?.defaultCurrency ?? seed.settings.defaultCurrency;
+  const defaultCurrency =
+    defaultMarket && !supportedCurrencies.includes(requestedDefaultCurrency)
+      ? defaultMarket.currency
+      : requestedDefaultCurrency;
+
+  // Two-step secrets are stored outside `users` so they can never leak through an
+  // API payload. Older stores kept them inside the user record — migrate on load.
+  const twoFactorSecrets: Record<string, TwoFactorSecretRecord> = {
+    ...(parsed.twoFactorSecrets ?? {}),
+  };
+
   return {
     ...seed,
     ...parsed,
     passwordHashes: parsed.passwordHashes ?? seed.passwordHashes,
     emailLogs: parsed.emailLogs ?? seed.emailLogs,
     whatsappLogs: parsed.whatsappLogs ?? seed.whatsappLogs,
+    subscriptionPlans:
+      Array.isArray(parsed.subscriptionPlans) && parsed.subscriptionPlans.length > 0
+        ? parsed.subscriptionPlans
+        : seed.subscriptionPlans,
+    providerSubscriptions: Array.isArray(parsed.providerSubscriptions)
+      ? parsed.providerSubscriptions
+      : seed.providerSubscriptions,
+    auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : seed.auditLogs,
+    commissionConfigs:
+      Array.isArray(parsed.commissionConfigs) && parsed.commissionConfigs.length > 0
+        ? parsed.commissionConfigs
+        : seed.commissionConfigs,
+    commissionCharges: Array.isArray(parsed.commissionCharges)
+      ? parsed.commissionCharges
+      : seed.commissionCharges,
     settings: {
       ...seed.settings,
       ...(parsed.settings ?? {}),
+      defaultCurrency,
       localAddresses:
         Array.isArray(parsed.settings?.localAddresses) && parsed.settings.localAddresses.length > 0
           ? parsed.settings.localAddresses
@@ -1246,18 +1606,57 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
         parsed.settings.availablePaymentMethods.length > 0
           ? parsed.settings.availablePaymentMethods
           : seed.settings.availablePaymentMethods,
-      supportedCurrencies:
-        Array.isArray(parsed.settings?.supportedCurrencies) &&
-        parsed.settings.supportedCurrencies.length > 0
-          ? parsed.settings.supportedCurrencies
-          : seed.settings.supportedCurrencies,
+      supportedCurrencies,
+      smtp: {
+        ...seed.settings.smtp,
+        ...(parsed.settings?.smtp ?? {}),
+      },
+      servedCountries,
+      units: {
+        ...seed.settings.units,
+        ...(parsed.settings?.units ?? {}),
+      },
+      twoFactorPolicy: {
+        ...seed.settings.twoFactorPolicy,
+        ...(parsed.settings?.twoFactorPolicy ?? {}),
+        methods: {
+          ...seed.settings.twoFactorPolicy.methods,
+          ...(parsed.settings?.twoFactorPolicy?.methods ?? {}),
+        },
+        requireFor: {
+          ...seed.settings.twoFactorPolicy.requireFor,
+          ...(parsed.settings?.twoFactorPolicy?.requireFor ?? {}),
+        },
+      },
     },
-    users: (parsed.users ?? seed.users).map((u) => ({
-      ...u,
-      walletBalanceCents: u.walletBalanceCents ?? (u.role === 'customer' ? 5000 : 0),
-      savedPaymentMethods: u.savedPaymentMethods ?? [],
-      walletTransactions: u.walletTransactions ?? [],
-    })),
+    twoFactorSecrets,
+    users: (parsed.users ?? seed.users).map((u) => {
+      const legacy = u.twoFactor as
+        | (UserTwoFactorState & { secret?: string; recoveryCodes?: string[] })
+        | null
+        | undefined;
+      if (legacy?.secret || legacy?.recoveryCodes) {
+        twoFactorSecrets[u.id] = {
+          secret: legacy.secret ?? twoFactorSecrets[u.id]?.secret,
+          recoveryCodes: legacy.recoveryCodes ?? twoFactorSecrets[u.id]?.recoveryCodes,
+        };
+      }
+      return {
+        ...u,
+        walletBalanceCents: u.walletBalanceCents ?? (u.role === 'customer' ? 5000 : 0),
+        savedPaymentMethods: u.savedPaymentMethods ?? [],
+        walletTransactions: u.walletTransactions ?? [],
+        countryCode: u.countryCode ?? 'US',
+        currency: u.currency ?? 'USD',
+        twoFactor: legacy
+          ? {
+              enabled: Boolean(legacy.enabled),
+              method: legacy.method,
+              enabledAt: legacy.enabledAt,
+            }
+          : null,
+      };
+    }),
     professionals: (parsed.professionals ?? seed.professionals).map((p) => ({
       ...p,
       currency: p.currency ?? 'USD',
@@ -1276,13 +1675,22 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
 function loadPersistedStore(): ReserveStore | null {
   try {
     if (!fs.existsSync(PERSIST_FILE)) return null;
-    const raw = fs.readFileSync(PERSIST_FILE, 'utf8');
+    // Strip a UTF-8 BOM: editors/scripts may add one and JSON.parse rejects it,
+    // which would silently reset the whole store back to the seed.
+    const raw = fs.readFileSync(PERSIST_FILE, 'utf8').replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw) as ReserveStore;
     if (Array.isArray(parsed?.users) && Array.isArray(parsed?.professionals)) {
       return hydrateStore(parsed);
     }
-  } catch {
-    // Ignore corrupt cache and rebuild from seed
+  } catch (error) {
+    // Never silently destroy a store we failed to parse: keep a backup copy for recovery
+    // before the seed data replaces it on the next write.
+    try {
+      fs.copyFileSync(PERSIST_FILE, `${PERSIST_FILE}.bak-${Date.now()}`);
+    } catch {
+      // Ignore backup failures (read-only filesystem, etc.)
+    }
+    console.error('[store] Failed to load persisted store; falling back to seed data.', error);
   }
   return null;
 }
@@ -1297,7 +1705,23 @@ function saveStoreToDisk(store: ReserveStore): void {
 
 export function getStore(): ReserveStore {
   if (!globalForStore.__reserveStore) {
-    globalForStore.__reserveStore = loadPersistedStore() ?? createSeedStore();
+    // Hydrate the seed too, so freshly created stores get defaulted fields
+    // (e.g. user countryCode/currency, settings.units) exactly like persisted ones.
+    globalForStore.__reserveStore = loadPersistedStore() ?? hydrateStore(createSeedStore());
+  } else if (
+    !globalForStore.__reserveStore.settings.servedCountries ||
+    !globalForStore.__reserveStore.settings.units ||
+    !globalForStore.__reserveStore.settings.twoFactorPolicy ||
+    !globalForStore.__reserveStore.twoFactorSecrets ||
+    !Array.isArray(globalForStore.__reserveStore.commissionConfigs) ||
+    !Array.isArray(globalForStore.__reserveStore.commissionCharges) ||
+    !Array.isArray(globalForStore.__reserveStore.auditLogs) ||
+    !Array.isArray(globalForStore.__reserveStore.subscriptionPlans) ||
+    !Array.isArray(globalForStore.__reserveStore.providerSubscriptions)
+  ) {
+    // Backfill collections/settings added after this process booted (long-running dev
+    // server or an older persisted store) without losing existing data.
+    globalForStore.__reserveStore = hydrateStore(globalForStore.__reserveStore);
   }
   return globalForStore.__reserveStore;
 }
@@ -1569,6 +1993,296 @@ export function appendWhatsappLog(record: WhatsappLogRecord): void {
     store.whatsappLogs.length = 200;
   }
   bumpStoreVersion();
+}
+
+export function appendAuditLog(entry: {
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  summary: string;
+  ip?: string;
+  userAgent?: string;
+}): AuditLogRecord {
+  const store = getStore();
+  const record: AuditLogRecord = {
+    id: `audit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    actorId: entry.actorId,
+    actorName: entry.actorName,
+    actorRole: entry.actorRole,
+    action: entry.action,
+    entity: entry.entity,
+    entityId: entry.entityId,
+    summary: entry.summary,
+    ip: entry.ip || '',
+    userAgent: entry.userAgent || '',
+    createdAt: new Date().toISOString(),
+  };
+  store.auditLogs.unshift(record);
+  if (store.auditLogs.length > 500) {
+    store.auditLogs.length = 500;
+  }
+  bumpStoreVersion();
+  return record;
+}
+
+export function updateProviderSubscriptionStatus(
+  subscriptionId: string,
+  status: SubscriptionStatus
+): ProviderSubscription | null {
+  const store = getStore();
+  const subscription = store.providerSubscriptions.find((s) => s.id === subscriptionId);
+  if (!subscription) return null;
+  subscription.status = status;
+  bumpStoreVersion();
+  return subscription;
+}
+
+/* --------------------------------------------------------------------------
+ * Provider commission ledger
+ * ------------------------------------------------------------------------ */
+
+export function getCommissionConfig(providerId: string): ProviderCommissionConfig | null {
+  return getStore().commissionConfigs.find((config) => config.providerId === providerId) ?? null;
+}
+
+export function upsertCommissionConfig(
+  providerId: string,
+  patch: Partial<Omit<ProviderCommissionConfig, 'providerId' | 'updatedAt'>>
+): ProviderCommissionConfig | null {
+  const store = getStore();
+  const provider = store.professionals.find((p) => p.id === providerId);
+  if (!provider) return null;
+
+  const existing = store.commissionConfigs.find((config) => config.providerId === providerId);
+  if (existing) {
+    Object.assign(existing, patch, { updatedAt: new Date().toISOString() });
+    bumpStoreVersion();
+    return existing;
+  }
+
+  const created: ProviderCommissionConfig = {
+    providerId,
+    model: patch.model ?? 'per_reservation',
+    percentBps: patch.percentBps ?? 1000,
+    perReservationFeeCents: patch.perReservationFeeCents ?? 0,
+    monthlyFeeCents: patch.monthlyFeeCents ?? 0,
+    currency: patch.currency ?? provider.currency ?? store.settings.defaultCurrency,
+    active: patch.active ?? true,
+    updatedAt: new Date().toISOString(),
+  };
+  store.commissionConfigs.push(created);
+  bumpStoreVersion();
+  return created;
+}
+
+function monthKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Creates the recurring monthly platform charge for a provider if their
+ * commission model is `monthly_rental` and this month's charge is missing.
+ */
+export function ensureMonthlyCommissionCharge(
+  providerId: string,
+  date = new Date()
+): CommissionCharge | null {
+  const store = getStore();
+  const config = getCommissionConfig(providerId);
+  if (!config || !config.active || config.model !== 'monthly_rental') return null;
+  if (!config.monthlyFeeCents || config.monthlyFeeCents <= 0) return null;
+
+  const provider = store.professionals.find((p) => p.id === providerId);
+  if (!provider) return null;
+
+  const periodKey = monthKey(date);
+  const existing = store.commissionCharges.find(
+    (charge) =>
+      charge.providerId === providerId && charge.type === 'monthly' && charge.periodKey === periodKey
+  );
+  if (existing) return existing;
+
+  const charge: CommissionCharge = {
+    id: `comm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    providerId,
+    providerBusinessName: provider.businessName,
+    providerName: provider.name,
+    type: 'monthly',
+    periodKey,
+    description: `Monthly platform rental — ${periodKey}`,
+    amountCents: config.monthlyFeeCents,
+    currency: config.currency,
+    status: 'due',
+    createdAt: new Date().toISOString(),
+  };
+  store.commissionCharges.unshift(charge);
+  bumpStoreVersion();
+  return charge;
+}
+
+/** Ensures monthly charges exist for every provider on a rental plan. */
+export function ensureAllMonthlyCommissionCharges(date = new Date()): void {
+  for (const config of getStore().commissionConfigs) {
+    if (config.model === 'monthly_rental' && config.active) {
+      ensureMonthlyCommissionCharge(config.providerId, date);
+    }
+  }
+}
+
+/**
+ * Records the platform commission for a completed reservation.
+ * Called when a professional settles a POS checkout / marks a booking completed.
+ */
+export function recordReservationCommission(booking: BookingRecord): CommissionCharge | null {
+  const store = getStore();
+  const config = getCommissionConfig(booking.providerId);
+  if (!config || !config.active || config.model !== 'per_reservation') return null;
+
+  const existing = store.commissionCharges.find(
+    (charge) => charge.type === 'reservation' && charge.periodKey === booking.id
+  );
+  if (existing) return existing;
+
+  const percentAmount =
+    config.percentBps > 0
+      ? Math.round((booking.priceCents * config.percentBps) / 10000)
+      : 0;
+  const amountCents = Math.max(percentAmount, config.perReservationFeeCents, 0);
+  if (amountCents <= 0) return null;
+
+  const percentLabel = `${(config.percentBps / 100).toFixed(config.percentBps % 100 === 0 ? 0 : 2)}%`;
+  const charge: CommissionCharge = {
+    id: `comm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    providerId: booking.providerId,
+    providerBusinessName: booking.providerBusinessName,
+    providerName: booking.providerName,
+    type: 'reservation',
+    bookingId: booking.id,
+    periodKey: booking.id,
+    description:
+      config.percentBps > 0
+        ? `Commission ${percentLabel} on ${booking.serviceName}`
+        : `Per-reservation platform fee — ${booking.serviceName}`,
+    amountCents,
+    currency: booking.currency || config.currency,
+    status: 'due',
+    createdAt: new Date().toISOString(),
+  };
+  store.commissionCharges.unshift(charge);
+  bumpStoreVersion();
+  return charge;
+}
+
+export function getProviderCommissionCharges(providerId: string): CommissionCharge[] {
+  ensureAllMonthlyCommissionCharges();
+  return getStore()
+    .commissionCharges.filter((charge) => charge.providerId === providerId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function getCommissionTotals(charges: CommissionCharge[]) {
+  const totals = { dueCents: 0, pendingCents: 0, settledCents: 0, collectedThisMonthCents: 0 };
+  const currentMonth = new Date().toISOString().slice(0, 7);
+
+  for (const charge of charges) {
+    if (charge.status === 'due') totals.dueCents += charge.amountCents;
+    else if (charge.status === 'pending_confirmation') totals.pendingCents += charge.amountCents;
+    else if (charge.status === 'settled') {
+      totals.settledCents += charge.amountCents;
+      if ((charge.settledAt ?? charge.createdAt).startsWith(currentMonth)) {
+        totals.collectedThisMonthCents += charge.amountCents;
+      }
+    }
+  }
+  return totals;
+}
+
+/** Provider declares a payment for one or many charges (awaiting admin confirmation). */
+export function requestCommissionPayment(
+  providerId: string,
+  chargeIds: string[],
+  paymentMethod: string,
+  paymentReference?: string
+): { updated: number; amountCents: number } {
+  const store = getStore();
+  let updated = 0;
+  let amountCents = 0;
+
+  for (const id of chargeIds) {
+    const charge = store.commissionCharges.find(
+      (c) => c.id === id && c.providerId === providerId
+    );
+    if (!charge || charge.status !== 'due') continue;
+    charge.status = 'pending_confirmation';
+    charge.paymentMethod = paymentMethod;
+    charge.paymentReference = paymentReference?.trim() || '';
+    charge.paidAt = new Date().toISOString();
+    updated += 1;
+    amountCents += charge.amountCents;
+  }
+
+  if (updated > 0) bumpStoreVersion();
+  return { updated, amountCents };
+}
+
+/** Admin confirms receipt of payment (or marks settled directly). */
+export function settleCommissionCharge(
+  chargeId: string,
+  options?: { paymentMethod?: string; settledBy?: string }
+): CommissionCharge | null {
+  const store = getStore();
+  const charge = store.commissionCharges.find((c) => c.id === chargeId);
+  if (!charge) return null;
+  charge.status = 'settled';
+  charge.settledAt = new Date().toISOString();
+  charge.settledBy = options?.settledBy || 'admin';
+  if (options?.paymentMethod) charge.paymentMethod = options.paymentMethod;
+  bumpStoreVersion();
+  return charge;
+}
+
+export function settleAllProviderCharges(
+  providerId: string,
+  options?: { paymentMethod?: string; settledBy?: string }
+): number {
+  const store = getStore();
+  let count = 0;
+  for (const charge of store.commissionCharges) {
+    if (charge.providerId !== providerId) continue;
+    if (charge.status === 'settled') continue;
+    charge.status = 'settled';
+    charge.settledAt = new Date().toISOString();
+    charge.settledBy = options?.settledBy || 'admin';
+    if (options?.paymentMethod) charge.paymentMethod = options.paymentMethod;
+    count += 1;
+  }
+  if (count > 0) bumpStoreVersion();
+  return count;
+}
+
+export function getCommissionOverview() {
+  ensureAllMonthlyCommissionCharges();
+  const store = getStore();
+
+  return store.professionals.map((provider) => {
+    const config =
+      getCommissionConfig(provider.id) ??
+      null;
+    const charges = store.commissionCharges.filter((c) => c.providerId === provider.id);
+    const totals = getCommissionTotals(charges);
+    return {
+      providerId: provider.id,
+      providerBusinessName: provider.businessName,
+      providerName: provider.name,
+      currency: provider.currency || store.settings.defaultCurrency,
+      config,
+      totals,
+      chargeCount: charges.length,
+    };
+  });
 }
 
 export function setUserPassword(userId: string, plainPassword: string): void {

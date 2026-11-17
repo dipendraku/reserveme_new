@@ -1,5 +1,6 @@
-import { getSupabaseAdmin } from './supabase.server';
+import { resolveSmtpConfig, sendSmtpMail } from './mailer.server';
 import { appendEmailLog } from './store.server';
+import { getSupabaseAdmin } from './supabase.server';
 import type { EmailLogRecord } from './types';
 
 export interface SendEmailInput {
@@ -12,48 +13,34 @@ export interface SendEmailInput {
 }
 
 /**
- * Dispatches transactional emails exclusively through Supabase Custom Email Provider:
- * 1) Invokes the Supabase Edge Function (`SUPABASE_EMAIL_FUNCTION`, default `send-email`)
- *    configured with your Supabase Custom SMTP credentials.
- * 2) Persists every email audit record in Supabase Postgres `public.email_logs`
- *    and the local server outbox log.
+ * Single application-level entry point for every outgoing email
+ * (OTP/reset codes, booking notifications, queue alerts, credentials, marketing).
+ *
+ * Delivery uses the SMTP configuration resolved by `lib/mailer.server.ts`
+ * (Admin Console custom settings first, then SMTP_* env vars).
+ * Every attempt is written to the local email log, and mirrored to
+ * Supabase `email_logs` when a service-role client is available.
  */
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<EmailLogRecord> {
-  const emailFunctionName = process.env.SUPABASE_EMAIL_FUNCTION || 'send-email';
-  const fromEmail =
-    process.env.SUPABASE_EMAIL_FROM || 'ReserveMe <noreply@reserveme.example.com>';
-  const supabase = getSupabaseAdmin();
+  const config = resolveSmtpConfig();
 
   let provider: EmailLogRecord['provider'] = 'outbox';
   let deliveryStatus: EmailLogRecord['deliveryStatus'] = 'queued_preview';
+  let deliveryError: string | undefined;
 
-  if (supabase) {
-    try {
-      const { data, error } = await supabase.functions.invoke<{
-        delivered?: boolean;
-        provider?: EmailLogRecord['provider'];
-      }>(emailFunctionName, {
-        body: {
-          from: fromEmail,
-          to: input.to,
-          recipientName: input.recipientName || input.to,
-          subject: input.subject,
-          text: input.text,
-          html: input.html,
-          template: input.template,
-        },
-      });
-
-      if (!error && data?.delivered !== false) {
-        provider = data?.provider === 'supabase_smtp' ? 'supabase_smtp' : 'supabase';
-        deliveryStatus = 'sent';
-      } else if (error) {
-        provider = 'supabase';
-        deliveryStatus = 'queued_preview';
-      }
-    } catch {
-      provider = 'supabase';
-      deliveryStatus = 'queued_preview';
+  if (config.configured) {
+    const result = await sendSmtpMail({
+      to: input.to,
+      recipientName: input.recipientName,
+      subject: input.subject,
+      text: input.text,
+      html: input.html,
+    });
+    provider = 'smtp';
+    deliveryStatus = result.ok ? 'sent' : 'failed';
+    deliveryError = result.ok ? undefined : result.error;
+    if (!result.ok) {
+      console.warn(`[email] SMTP delivery failed for ${input.to}: ${result.error}`);
     }
   }
 
@@ -66,11 +53,13 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
     bodyPreview: input.text,
     provider,
     deliveryStatus,
+    deliveryError,
     createdAt: new Date().toISOString(),
   };
 
   appendEmailLog(record);
 
+  const supabase = getSupabaseAdmin();
   if (supabase) {
     void supabase
       .from('email_logs')
@@ -83,10 +72,40 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
         body_preview: record.bodyPreview,
         provider: record.provider,
         delivery_status: record.deliveryStatus,
+        metadata: deliveryError ? { deliveryError } : {},
         created_at: record.createdAt,
       })
-      .then(() => undefined, () => undefined);
+      .then(
+        () => undefined,
+        () => undefined
+      );
   }
 
   return record;
+}
+
+export async function sendBulkEmails(inputs: SendEmailInput[]): Promise<{
+  sent: number;
+  failed: number;
+  skipped: number;
+  results: EmailLogRecord[];
+}> {
+  let sent = 0;
+  let failed = 0;
+  let skipped = 0;
+  const results: EmailLogRecord[] = [];
+
+  for (const input of inputs) {
+    const record = await sendTransactionalEmail(input);
+    results.push(record);
+    if (record.deliveryStatus === 'sent') sent += 1;
+    else if (record.deliveryStatus === 'failed') failed += 1;
+    else skipped += 1;
+  }
+
+  return { sent, failed, skipped, results };
+}
+
+export function isEmailConfigured(): boolean {
+  return resolveSmtpConfig().configured;
 }

@@ -1,0 +1,544 @@
+# ReserveMe — Agent Guide
+
+> Working guide for AI/coding agents. Read this before changing code. It describes what the app is, how data flows, what every route/API does, and the conventions and caveats that matter when editing.
+
+## 1. What this project is
+
+**ReserveMe** (`reserveme.org`) is a local-services booking marketplace built as a single Next.js App Router application. Three roles use it:
+
+| Role | Entry | Responsibilities |
+| --- | --- | --- |
+| Customer | `/customer` | Discover pros, book/reschedule/cancel, pay via card/wallet/cash/UPI/Apple Pay, top up wallet, save pros, review visits |
+| Professional | `/dashboard` | Manage appointment queue, POS ("Deliver Service") checkout, service catalog, weekly hours, gallery, map pin/GPS, CRM, review replies |
+| Admin | `/admin` | Verify providers, provision professional logins, moderate reviews, manage users/roles, categories, tax/fees, local addresses, notification settings, inspect email/WhatsApp logs |
+
+Public pages: home, interactive pro search/map, provider profiles, booking checkout, industries, blog, about, pricing, features, contact, auth.
+
+**Important status note:** this is a demo/MVP architecture. The source of truth is an **in-memory store seeded from code** and persisted to a JSON file. Supabase (Auth + Postgres + Edge Function) is an optional, best-effort mirror. Several endpoints are intentionally permissive (see [§15](#15-known-limitations--gotchas)). Do not assume production-grade multi-tenant security.
+
+## 2. Quick start
+
+```powershell
+npm install
+npm run dev        # next dev → http://localhost:3000
+npx tsc --noEmit   # type check (currently passes)
+npm run lint       # eslint . (currently 1 error + warnings in site-header.tsx)
+npm run build      # next build (eslint is skipped during builds)
+npm start          # serve the production build
+npm run clean      # delete .next
+```
+
+Environment is optional for local runs. Copy `.env.example` → `.env.local` only if you need Supabase Auth/DB/email. With no Supabase env vars the app runs fully on the seeded local store; emails/WhatsApp are written as `queued_preview` logs.
+
+### Demo accounts (seeded)
+
+All seeded users share the password **`Reserve123!`**.
+
+| Role | Email | Linked provider id |
+| --- | --- | --- |
+| Admin | `admin@reserveme.org` | — |
+| Customer | `maya@example.com` (wallet preloaded) | — |
+| Customer | `jordan.patel@example.com` | — |
+| Professional | `elena@ateliervance.com` | `pro-elena` (Atelier Vance Hair & Color) |
+| Professional | `marcus@kinetixpt.com` | `pro-marcus` (Kinetix Sports Rehab & PT) |
+| Professional | `sophia@mercerframe.studio` | `pro-sophia` (Mercer Frame Creative Studio) |
+| Professional | `david@formmovement.co` | `pro-david` (Form & Tempo Movement Lab) |
+| Professional | `priya@solacelab.skin` | `pro-priya` (Solace Skin & Dermal Lab) |
+| Professional | `lucas@cedarsound.org` | `pro-lucas` (Cedar Sound Studio & Lessons) |
+
+## 3. Tech stack
+
+| Area | Choice |
+| --- | --- |
+| Framework | Next.js 15 App Router (`app/`), React 19, TypeScript 5.9 (`strict: true`) |
+| Styling | Tailwind CSS v4 via `@tailwindcss/postcss` (no `tailwind.config.*`; theme lives in `app/globals.css`) |
+| Icons / motion | `lucide-react`, `motion/react` (`motion` package, listed in `transpilePackages`) |
+| Auth/DB/email | `@supabase/supabase-js` (service-role admin client on server, anon client for password auth, Edge Function `send-email`) |
+| Utilities | `clsx` + `tailwind-merge` via `cn()` in `lib/utils.ts` |
+| Lint | ESLint 9 flat config (`eslint.config.mjs`) + legacy `.eslintrc.json`; build ignores lint (`eslint.ignoreDuringBuilds: true`) |
+| Tests | **None configured** (no test runner, no CI workflow in repo) |
+
+Note: `package.json` is still named `ai-studio-applet` (the AI Studio export name), not `reserveme`.
+
+## 4. Repository map
+
+```
+app/                          Next.js App Router
+  layout.tsx                  Root metadata, JSON-LD, SiteHeader/SiteFooter, AppProviders
+  globals.css                 Tailwind v4 import + base tokens
+  page.tsx                    Home (server → HomeShowcase)
+  about|features|pricing|contact|login|signup|forgot-password|not-found
+  blog/page.tsx               Blog index (server, reads store.blogs)
+  blog/[slug]/page.tsx        Blog article (server)
+  industries/page.tsx         Industry index (static list)
+  industries/[slug]/page.tsx  Industry landing + featured pros (server)
+  find-pro/page.tsx           Search + OpenStreetMap split view (client)
+  provider/[id]/page.tsx      Public provider profile (server + LocalBusiness JSON-LD)
+  book/page.tsx               Booking checkout (client)
+  customer/page.tsx           Customer dashboard (client, ~1.2k lines)
+  dashboard/page.tsx          Professional cockpit (client, ~1.8k lines)
+  admin/page.tsx              Admin console (client, ~2k lines)
+  robots.ts sitemap.ts        /robots.txt, /sitemap.xml
+  site.xml/route.ts           Custom XML sitemap (/site.xml)
+  llms.txt/route.ts           Plain-text AI-crawler summary (/llms.txt)
+  api/
+    auth/session/route.ts     Session GET/POST/DELETE (login/signup/reset/logout)
+    bookings/route.ts         Booking list/create/update
+    professionals/route.ts    Search/list professionals (ETag-cached)
+    professionals/[id]/route.ts  One provider + reviews + slots
+    contact/route.ts          Contact form → transactional email
+    dashboard/admin/route.ts         Admin payload + admin actions
+    dashboard/customer/route.ts      Customer payload + customer actions
+    dashboard/professional/route.ts  Professional payload + pro actions
+components/
+  app-providers.tsx           Client session context (`useAppSession`)
+  site-header.tsx             Global nav + account menu
+  site-footer.tsx, brand-logo.tsx, share-button.tsx
+  find-pro-map.tsx            OpenStreetMap iframe + pro rail
+  home/home-showcase.tsx      Home hero/search/workspace tabs/outcomes
+  dashboard/workspace-shell.tsx  Shared dashboard sidebar + breadcrumb shell
+hooks/use-mobile.ts           `useIsMobile()` via useSyncExternalStore
+lib/
+  types.ts                    All domain interfaces/types (single source for shapes)
+  store.server.ts             Seed data + in-memory store + domain helpers + Supabase sync
+  auth-crypto.server.ts       scrypt hash/verify + temp password generator
+  email.server.ts             Transactional email (Supabase Edge Function + logs)
+  notifications.server.ts     WhatsApp webhook + queue notification logic
+  supabase.server.ts          Admin/anon server clients + backend status
+  supabase.client.ts          Browser client (currently unused)
+  api-client.ts               fastFetch cache, prefetchUrl, invalidateCache, mutateApi
+  format.ts                   formatMoney / formatDuration / formatDateLabel / formatTime12h
+  utils.ts                    cn()
+supabase/
+  schema.sql                  Table definitions + RLS policies (text ids)
+  migrations/20261113_seed_demo_data.sql  Alternative schema + demo seed (uuid profiles — see §15)
+  functions/send-email/index.ts           Deno Edge Function using nodemailer/SMTP
+public/  assets/aistudio/logo_*.png, images/*.jpg
+src/assets/images/            Original AI-Studio image sources (not served directly)
+```
+
+## 5. Architecture and request flow
+
+```mermaid
+flowchart LR
+  Browser["Client component"] -->|fastFetch / mutateApi| API["app/api route handlers"]
+  Server["Server component"] -->|getStore()| Store["In-memory store<br/>seed + JSON file"]
+  API --> Store
+  Store -.best effort.-> SB["Supabase Postgres"]
+  API --> Email["sendTransactionalEmail"]
+  API --> WA["WhatsApp webhook"]
+  Email --> Edge["Supabase Edge Function send-email"]
+  Edge --> SMTP["Custom SMTP"]
+```
+
+Two distinct data-access patterns coexist:
+
+1. **Server components call `getStore()` directly** — home, blog, provider profile, industries, sitemap, `site.xml`, `llms.txt`. These pages usually declare `export const dynamic = 'force-dynamic'` because the store is mutable.
+2. **Client components call API route handlers** with `fastFetch`/`mutateApi` — all dashboards, find-pro, book. Each dashboard loads one consolidated payload in a single GET and posts `{ action, ...fields }` to its own route.
+
+`lib/*.server.ts` modules are **server-only**. Never import `store.server.ts`, `email.server.ts`, `notifications.server.ts`, `supabase.server.ts`, or `auth-crypto.server.ts` from a `'use client'` file.
+
+## 6. Authentication and session
+
+- Cookies set by `POST /api/auth/session`: `reserveme_uid` (httpOnly, 30 days) and `reserveme_role` (readable by client code). `DELETE` clears both.
+- `GET /api/auth/session` returns `{ user, providerId, backend }`; returns `user: null` for unknown/suspended users and clears cookies.
+- `POST` actions: `login`, `signup`, `forgot_password`, `reset_password`.
+- Passwords are hashed with **scrypt** (`salt:derivedHex`, `lib/auth-crypto.server.ts`). If no local hash exists, login falls back to Supabase `signInWithPassword` and then stores the hash locally.
+- Public signup is **customer-only** (`403` for any other role). Professional/admin accounts are created by an admin (`create_professional_login` / role upgrade).
+- Password reset: 6-digit code stored in a **process-memory `Map`** for 15 minutes, delivered by transactional email; also updates Supabase Auth when available.
+- `components/app-providers.tsx` hydrates the client session via `GET /api/auth/session` and exposes `useAppSession()` (`user`, `isSessionLoading`, `refreshSession`, `logout`). `switchRole` is a stub that always returns `null`.
+
+There is **no middleware** and no signed session token. Route protection is UI-level only; the API's role checks are described in [§10](#10-api-reference) and [§15](#15-known-limitations--gotchas).
+
+## 7. Data layer (`lib/store.server.ts`)
+
+`ReserveStore` shape:
+
+```ts
+{
+  users, passwordHashes, professionals, bookings, reviews,
+  emailLogs, whatsappLogs, savedProvidersByCustomer,
+  subscriptionPlans, providerSubscriptions, auditLogs,
+  commissionConfigs, commissionCharges, twoFactorSecrets,
+  settings, blogs, version
+}
+```
+
+Lifecycle:
+
+- `getStore()` lazily builds the store once per process on `globalThis.__reserveStore`.
+- On first access it tries to load `PERSIST_FILE = path.join('/tmp', 'reserveme-store-v3.json')` (on Windows this resolves to `\tmp\...` on the current drive), otherwise it uses `createSeedStore()`.
+- `hydrateStore()` merges persisted data with current seed defaults (adds new settings fields, defaults missing arrays).
+- `getStore()` self-heals a live in-memory store created by older code: if `settings.servedCountries`, `settings.units`, `settings.twoFactorPolicy`, `twoFactorSecrets`, `commissionConfigs`, `commissionCharges`, `auditLogs`, `subscriptionPlans` or `providerSubscriptions` are missing it re-runs `hydrateStore()`. **Any new top-level collection must be added to that backfill check**, otherwise a long-running dev server throws `x is not iterable`.
+- `loadPersistedStore()` strips a UTF-8 BOM before `JSON.parse` and, if parsing still fails, copies the file to `<persist>.bak-<ts>` and logs an error instead of silently replacing user data with seed data.
+- Every mutation must call **`bumpStoreVersion()`**: it increments `version` and writes the whole store to disk. The version is also used in the professionals ETag.
+- To reset demo data, stop the server and delete the persisted JSON file (or bump `PERSIST_FILE` name).
+
+Key helpers (reuse these instead of re-implementing business rules):
+
+| Helper | Purpose |
+| --- | --- |
+| `computeBookingTotals(lineItems, platformFeeCents, taxPercent)` | subtotal + flat platform fee + tax; returns cents |
+| `chargeCustomerWallet` / `creditCustomerWallet` | wallet debit/top-up + transaction records |
+| `computeAvailableSlots(provider, date, durationMin)` | 30-minute steps inside `weeklyHours`, excludes existing non-cancelled bookings |
+| `updateBookingStatus(id, status, extras)` | status/payment/date/time updates + Supabase sync |
+| `notifyNextQueuedCustomer(provider, completedBookingId)` | re-normalizes queue order/wait times, emails/WhatsApps #1 |
+| `recomputeProviderRatings(providerId)` | review count, average rating, starting price |
+| `getProviderCrmClients(providerId)` | aggregates bookings into CRM records |
+| `buildSevenDaySeries(bookings)` | 7-day bookings/revenue chart data |
+| `haversineMiles` | distance calculation for search results |
+| `ensureProfessionalProfileForUser(user, overrides)` | creates/updates a linked pro profile + default service |
+| `syncUserToSupabase` / `syncProfessionalToSupabase` / `syncBookingToSupabase` | fire-and-forget mirror writes (errors swallowed) |
+| `getCommissionConfig` / `upsertCommissionConfig` | read / create-or-update a provider's commission plan |
+| `ensureMonthlyCommissionCharge` / `ensureAllMonthlyCommissionCharges` | idempotently create the current month's rental charge |
+| `recordReservationCommission(booking)` | create the per-reservation commission charge |
+| `requestCommissionPayment` / `settleCommissionCharge` / `settleAllProviderCharges` | provider declares payment / admin confirms |
+| `getCommissionTotals` / `getProviderCommissionCharges` / `getCommissionOverview` | ledger aggregation for dashboards |
+
+Money is always **integer cents**. Provider records carry their own `currency`; platform default is in `settings.defaultCurrency`.
+
+**Dashboard currency rule.** Every dashboard renders money in the platform **default currency** using
+`makeMoneyFormatter(displayCurrency)` from `lib/currency.ts` (each page shadows its `formatMoney` local with
+it). Amounts that carry their own currency (bookings, commission charges, plans) are converted from that
+currency; amounts without one are treated as USD-based aggregates and converted to the default. Rates live
+in `CURRENCY_PER_USD` (static placeholders — update them there if real FX refresh is added). Editable amount
+inputs on the provider cockpit keep the **provider** currency and say so in the label.
+
+### Supabase mirror
+
+- Tables: `profiles`, `professionals`, `services`, `bookings`, `reviews`, `saved_providers`, `email_logs`, `whatsapp_logs`, `local_addresses`, `platform_settings`, plus governance/billing tables `audit_logs`, `subscription_plans`, `provider_subscriptions`, `provider_commission_configs`, `commission_charges` and the server-only `user_two_factor_secrets`.
+- Schema: `supabase/schema.sql` is the fresh-install baseline; incremental changes ship as files in `supabase/migrations/`. `20261118_security_currency_commission.sql` adds the two-step/market columns, the settings JSON blocks and the billing/governance tables. Apply with `supabase link --project-ref <ref>` then `supabase db push` (needs the database password), or paste the file into the Supabase SQL editor.
+- `user_two_factor_secrets` has RLS enabled **with no policies** so only the service role (the API server) can read TOTP seeds and recovery codes.
+- Server client selection: `getSupabaseAdmin()` (service role; required for writes and edge-function invoke) and `getSupabaseServerAnon()` (password auth only). Both return `null` when env vars look like placeholders.
+- `getSupabaseBackendStatus()` is surfaced in API payloads as `backend`.
+- **Email delivery is application-level** (`lib/mailer.server.ts` + `app/api/email`). There is no Supabase Edge Function for email; Supabase is only a best-effort data mirror (its `email_logs` table is still written on success).
+- `sendTransactionalEmail()` always appends a local log; on success it also writes `email_logs`. `sendWhatsappNotification()` posts to `WHATSAPP_WEBHOOK_URL` when set, else logs `queued_preview`.
+
+## 8. Domain model (`lib/types.ts`)
+
+- `UserRole = 'customer' | 'professional' | 'admin'`
+- `AuthProviderType = 'password' | 'google' | 'admin_provisioned'`
+- `BookingStatus = 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled'`
+- `paymentStatus: 'paid' | 'unpaid'` (card/Apple Pay/UPI are treated as paid immediately; wallet is debited; cash/HSA/invoice stay unpaid)
+- `WeeklySlot { weekday: 0=Sun…6=Sat, enabled, startTime, endTime, label }`
+- Dates are `YYYY-MM-DD`, times `HH:mm`, timestamps ISO strings.
+- `ProfessionalProfile` embeds `services`, `weeklyHours`, gallery, geo (`latitude`/`longitude`), currency, `platformFeeCents`, `maxGalleryImages`, ratings, `bookingEnabled`.
+- `BookingRecord` embeds provider/customer snapshots, `lineItems`, subtotal/platformFee/tax/price (cents), queue (`queueOrder`, `queueMinutes`), payment fields.
+- `PlatformSettings` holds categories, tax, lead hours, reminder toggles, WhatsApp config, default currency/fee, gallery cap, allowed payment methods, cascading `localAddresses`, application `smtp`, **`servedCountries`** (markets this instance serves) and **`units`** (distance/time/currency display).
+- Others: `ReviewRecord`, `ClientCrmRecord`, `EmailLogRecord`, `WhatsappLogRecord`, `WalletTransaction`, `SavedPaymentMethod`, `LocalAddressEntry`, `BlogPost`, `ServedCountry`, `UnitSettings`, `AuditLogRecord`, `SubscriptionPlan`, `ProviderSubscription`, `AdminServiceSummary`.
+
+### Country-based serving (India + Nepal)
+
+`settings.servedCountries` is the source of truth for which markets exist. Each entry carries:
+
+```ts
+{ code: 'IN', name: 'India', currency: 'INR', currencySymbol: '₹',
+  dialCode: '+91', timezone: 'Asia/Kolkata',
+  taxPercent: 18, platformFeeCents: 5000, enabled: true, isDefault: true }
+```
+
+Seeded with **India (default)** and **Nepal**. Algorithm:
+
+1. `GET /api/countries` returns only `enabled` countries (default first) — it drives the registration dropdown.
+2. `POST /api/auth/session` `signup` rejects any `countryCode` that is not an enabled served country (`400 countryNotServed`).
+3. On signup, `resolveCountryPricing(countryCode)` sets `user.currency` from the country, and the user record stores `countryCode`.
+4. Booking totals use `resolveCountryPricing(provider.country || sessionUser.countryCode)`, so that market's tax % and flat platform fee apply before the global fallback.
+5. `/api/professionals/[id]` returns that market's `pricingConfig`.
+6. Admin adds a country in **Settings → Countries to Serve** (`add_served_country`); it immediately appears in the registration list, and its currency is appended to `supportedCurrencies`. `set_default_country` also updates `defaultCurrency`.
+
+Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServedCountry` (matches ISO code **or** country name), `isCountryServed`, `getDefaultServedCountry`, `resolveCountryPricing`.
+
+`settings.units` (`distanceUnit: 'km' | 'mi'`, `timeFormat: '12h' | '24h'`, `currencyDisplay: 'symbol' | 'code'`) is returned by `/api/professionals` and drives distance rendering on the Find a Pro list.
+
+## 9. Routes and screens
+
+| Route | Type | Notes |
+| --- | --- | --- |
+| `/` | Server → client `HomeShowcase` | Hero search, proof strip, featured pros, workspace tabs, outcomes; fetches `/api/professionals` after mount |
+| `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, OpenStreetMap iframe) |
+| `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata |
+| `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
+| `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
+| `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery, **Security & 2FA** (change password, enable/disable two-step) |
+| `/admin` | Client | Grouped sidebar — Dashboard (top) · Directory: Providers/Services/Categories · Booking & Payment: Bookings/Waitlist & Queue/Payments/**Commissions**/**Settlements** · Engagement: Notifications/Reviews/Marketing · Report & Views: Reports/Views · System: Subscriptions/Settings/Users & Roles/Audit Logs/Email & SMTP. Header/footer are hidden on `/admin`, `/dashboard` and `/customer`; a Logout button sits at the sidebar bottom. Providers tab has **Add Provider** (modal → `create_professional_login`) plus Plan/Account shortcuts. Shows a banner when `isAuthorizedAdmin` is false |
+| `/login`, `/signup`, `/forgot-password` | Client | Password login; customer signup; OTP-style reset flow |
+| `/about`, `/features`, `/pricing`, `/contact` | Mostly server; contact client | Marketing + contact form (`POST /api/contact`) |
+| `/industries`, `/industries/[slug]` | Server | Static industry metadata + featured pros; `generateStaticParams` |
+| `/blog`, `/blog/[slug]` | Server | Reads `store.blogs`; article body split on blank lines |
+| `/sitemap.xml`, `/site.xml`, `/llms.txt`, `/robots.txt` | Server | SEO/AI-crawler artifacts generated from the store |
+| `not-found.tsx` | Server | 404 |
+
+All three dashboards render inside `components/dashboard/workspace-shell.tsx` (responsive sidebar drawer, breadcrumb bar, optional primary action), which links back to `/find-pro`.
+
+### Global loading indicator
+
+Every background process reports into a counter in [loading-bus.ts](lib/loading-bus.ts) (`beginLoading` / `endLoading` / `withLoading`). `fastFetch` and `mutateApi` in [api-client.ts](lib/api-client.ts) instrument themselves automatically (prefetches pass `silent: true` so hover-prefetch stays invisible). Auth pages wrap their raw `fetch` calls in `withLoading`.
+
+`LoadingProvider` (mounted inside `AppProviders`) subscribes to the counter and renders [loading-overlay.tsx](components/loading-overlay.tsx): a full-screen blurred backdrop with the centered `BrandLogo`, pulsing ring and spinner, shown after a 120 ms delay to avoid flicker. To make a new background task show the loader, either use `fastFetch`/`mutateApi` or wrap the promise in `withLoading`.
+
+## 10. API reference
+
+All handlers return JSON. Mutation bodies are `{ action, ...fields }`. Error responses use `{ error: string }` with 4xx/5xx.
+
+### `GET /api/professionals`
+Query: `q`, `category`, `country`, `state`, `district`, `landmark`, `sort` (`rating` default | `distance` | `price_asc` | `name`), `bookable=true`, `lat`, `lng`, `radius` (miles). Returns `{ professionals, categories, localAddresses, defaultCurrency, total, meta }` with `ETag` + 30 s shared cache; supports `If-None-Match` → 304. Only active services are returned.
+
+### `GET /api/professionals/[id]`
+Query: `date` (default tomorrow), `serviceId`. Returns `{ professional, reviews, date, selectedServiceId, availableSlots, pricingConfig }`. 15 s shared cache.
+
+### `/api/bookings`
+- `GET ?providerId=&customerId=` → `{ bookings }`, newest first, `no-store`.
+- `POST` `{ providerId, serviceId, date, time, customerName, customerEmail, customerPhone, paymentMethod, notes }` → validates provider/service/slot; wallet debit when needed; sets `queueOrder`/`queueMinutes`; sends confirmation emails to customer + provider and WhatsApp (when enabled). `201`.
+- `PATCH` `{ id, status, paymentStatus, paymentMethod, date, time }` → updates via `updateBookingStatus`.
+
+### `/api/auth/session`
+
+`GET` session; `POST` actions `login | signup | forgot_password | reset_password | verify_two_factor | resend_two_factor | google_login`; `DELETE` logout.
+
+When two-step authentication applies, `login` / `google_login` return
+`{ requiresTwoFactor: true, challengeId, method, maskedEmail, role, name }` **without** setting session
+cookies; the client then posts `verify_two_factor { challengeId, code }` (TOTP code, emailed 6-digit code,
+or a recovery code) to finish signing in. If the policy is on but SMTP is not configured, login falls open
+and returns `twoFactorSkipped: 'email_not_configured'` so the UI can warn.
+
+### `/api/auth/security`
+
+Per-account security for the signed-in user (any role). `GET` returns
+`{ policy, required, hasPassword, emailDeliveryConfigured, twoFactor: { enabled, method, enabledAt, recoveryCodeCount } }`
+— never the TOTP seed or recovery codes.
+
+| POST action | Fields | Effect |
+| --- | --- | --- |
+| `change_password` | `currentPassword`, `newPassword` (min 6) | updates the local hash + Supabase Auth, emails a confirmation |
+| `start_two_factor` | `method: 'email' \| 'authenticator'` | begins enrolment: emails a code or returns `{ secret, otpauthUrl }` |
+| `enable_two_factor` | `code` | confirms enrolment, returns one-time `recoveryCodes` |
+| `disable_two_factor` | `password` | turns the second factor off and deletes its secrets |
+| `regenerate_recovery_codes` | `password` | issues a fresh set of recovery codes |
+
+Two-step secrets live in `store.twoFactorSecrets` (server only) so a serialised `UserAccount` can never
+leak them; `UserAccount.twoFactor` only carries `{ enabled, method, enabledAt }`. TOTP is implemented in
+`lib/totp.ts` (SHA-1, 6 digits, 30 s step, ±1 window) with 8 one-time recovery codes.
+
+### Two-step authentication model
+
+- Admin policy (`settings.twoFactorPolicy`, Settings → Security & 2FA): master `enabled`, allowed
+  `methods` (`email`, `authenticator`) and `requireFor` (`admin`, `professional`, `customer`).
+- A user with an enabled factor always gets a challenge; a role marked `requireFor` gets an emailed code
+  even before they enrol, and is nudged to finish setup from their dashboard.
+- Enrolment and challenge state is in memory (`lib/two-factor.server.ts`), so restarting the server clears
+  pending codes — users simply sign in again.
+- Google sign-in (`google_login { credential }`) verifies the Google ID token against
+  `oauth2.googleapis.com/tokeninfo`, checks `aud` against `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, then signs in or
+  provisions a customer account (`authProvider: 'google'`). It runs through the same 2FA gate.
+
+
+### `/api/contact`
+`POST { name, email, phone, subject, message }` → emails `Support@reserveme.org` (template `system_test`).
+
+### `GET /api/countries`
+Public list of enabled served countries (`{ countries, defaultCountry }`). Drives the signup country selector; each entry includes `currency`, `currencySymbol`, `dialCode`, `timezone`, `isDefault`.
+
+### `GET /api/dashboard/customer`
+Returns `{ user, walletBalanceCents, savedPaymentMethods, walletTransactions, metrics, bookings, savedProfessionals, pendingReviewBookings, reviews, meta }` for the resolved customer.
+
+**Customer POST actions**
+
+| Action | Fields |
+| --- | --- |
+| `cancel_booking` | `bookingId` (sends cancellation email) |
+| `reschedule_booking` | `bookingId`, `date`, `time` (sends update email) |
+| `toggle_saved` | `providerId` |
+| `submit_review` | `bookingId`, `rating` (1–5), `comment` |
+| `update_profile` | `name`, `phone`, `address`, `city` |
+| `change_password` | `currentPassword`, `newPassword` (≥6) |
+| `add_payment_method` | `paymentType`, `label`, `last4`, `expiry`, `makeDefault` |
+| `remove_payment_method` | `paymentMethodId` |
+| `set_default_payment_method` | `paymentMethodId` |
+| `topup_wallet` | `amountCents` (≥100), `paymentMethodLabel` |
+
+### `GET /api/dashboard/professional`
+Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, reviews, categories, localAddresses, pricingConfig, commission, meta }` where `commission = { config, charges, totals, paymentMethods }`. Appointments put active queue items first, ordered by `queueOrder`.
+
+**Professional POST actions**
+
+| Action | Fields / effect |
+| --- | --- |
+| `toggle_booking_enabled` | flips provider availability |
+| `reorder_queue` | `bookingId`, `direction: 'up' \| 'down'`; re-normalizes queue positions/wait |
+| `pos_add_service` / `pos_remove_service` | `bookingId`, `serviceId`; recalcs line items, totals, duration, serviceName |
+| `pos_complete_checkout` / `deliver_service` | `bookingId`, `status?` (default `completed`), `paymentMethod`; debits wallet if needed, marks paid when completed, **records the platform commission charge**, notifies next queued customer |
+| `update_booking_status` | `bookingId`, `status`; completed/cancelled triggers queue notification; `completed` also records commission |
+| `request_commission_payment` | `chargeIds: string[]`, `paymentMethod`, `paymentReference?`; flips due charges to `pending_confirmation` (provider cannot settle its own charges) |
+| `create_service` | `name`, `description`, `category`, `durationMin` (min 15), `priceCents` |
+| `update_service` | `serviceId` + any service fields |
+| `toggle_service` / `delete_service` | `serviceId` |
+| `reply_review` | `reviewId`, `reply` |
+| `update_hours` | `weeklyHours: WeeklySlot[]` |
+| `add_gallery_image` / `remove_gallery_image` | `imageUrl` (enforces `maxGalleryImages`) |
+| `update_profile` | `businessName`, `tagline`, `descriptionText`, `category`, `phone`, `address`, `country`, `state`, `district`, `landmark`/`neighborhood`, `averageWaitMinutes`, `latitude`, `longitude`, `paymentMethods` |
+
+### `GET /api/dashboard/admin`
+Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, professionals, users, bookings, reviews, emailLogs, whatsappLogs, localAddresses, settings, smtpStatus, services, subscriptionPlans, providerSubscriptions, auditLogs, commissionConfigs, commissionCharges, commissionOverview, commissionPaymentMethods, meta }`.
+
+**Admin POST requires a real admin session** (`actor.role === 'admin'`, otherwise `403`). Sensitive actions are written to the immutable `auditLogs` trail.
+
+| Action | Fields |
+| --- | --- |
+| `verify_provider` | `providerId`, `verified?` |
+| `toggle_provider_booking` | `providerId` |
+| `update_provider_config` | `providerId`, `currency`, `platformFeeCents`, `paymentMethods`, `maxGalleryImages`, `averageWaitMinutes`, `country`, `state`, `district`, `landmark` |
+| `update_user` | `userId`, `name`, `email`, `phone`, `address`, `city`, `role`, `password`, `businessName`, `category`, `neighborhood` (promotes to pro profile + email on role change) |
+| `update_user_role` | `userId`, `role`, `businessName`, `category`, `neighborhood` |
+| `toggle_user_suspend` | `userId` |
+| `create_professional_login` / `create_user` | `name`, `email`, `password?`, `role?`, `phone`, `businessName`, `category`, `neighborhood`, `country`, `state`, `district`, `landmark`, `currency`, `platformFeeCents`, `paymentMethods`, `sendCredentialsEmail` |
+| `send_test_email` | `email?`, `name?` |
+| `update_booking_status` | `bookingId`, `status` |
+| `moderate_review` | `reviewId`, `reviewStatus: 'published' \| 'flagged'` |
+| `admin_toggle_service` | `serviceId`, `serviceActive?` (activate/deactivate any provider's service) |
+| `admin_delete_service` | `serviceId` |
+| `add_category` / `remove_category` | `category` |
+| `add_local_address` | `country`, `state`, `district`, `landmark` (deduped) |
+| `remove_local_address` | `localAddressId` |
+| `update_settings` | `taxPercent`, `bookingLeadHours`, `emailRemindersEnabled`, `smsRemindersEnabled`, `whatsappEnabled`, `whatsappSenderNumber`, `autoNotifyNextQueue`, `autoApproveProviders`, `defaultCurrency`, `defaultPlatformFeeCents`, `maxGalleryImagesPerPro`, `availablePaymentMethods` |
+| `update_smtp_settings` | `smtpEnabled`, `smtpHost`, `smtpPort`, `smtpSecure`, `smtpUsername`, `smtpPassword`, `smtpFromName`, `smtpFromEmail`, `smtpReplyTo`, `smtpClearPassword` |
+| `test_smtp_connection` | — (verifies active SMTP transport) |
+| `send_marketing_email` | `marketingSubject`, `marketingMessage`, `marketingAudience: 'customers' \| 'professionals' \| 'all'` |
+| `update_subscription_status` | `subscriptionId`, `subscriptionStatus: 'active' \| 'suspended' \| 'expired' \| 'cancelled'` |
+| `add_served_country` | `countryCode` (ISO-2), `countryName`, `countryCurrency` (ISO-3), `countryCurrencySymbol`, `countryDialCode`, `countryTimezone`, `countryTaxPercent`, `countryPlatformFeeCents` |
+| `update_served_country` | `countryCode`, `countryName?`, `countryCurrency?`, `countryCurrencySymbol?`, `countryDialCode?`, `countryTimezone?`, `countryTaxPercent?`, `countryPlatformFeeCents?`, `countryEnabled?` |
+| `remove_served_country` | `countryCode` (blocked for the default country) |
+| `set_default_country` | `countryCode` (also sets `defaultCurrency`) |
+| `update_units` | `distanceUnit: 'km' \| 'mi'`, `timeFormat: '12h' \| '24h'`, `currencyDisplay: 'symbol' \| 'code'` |
+| `update_settings` (security) | `twoFactorPolicy: { enabled, methods: { email, authenticator }, requireFor: { admin, professional, customer } }` — partial objects are merged |
+| `update_commission_config` | `providerId`, `model: 'per_reservation' \| 'monthly_rental'`, `percentBps`, `perReservationFeeCents`, `monthlyFeeCents`, `active`, `currency` (legacy `commission*` prefixed keys are also accepted) |
+| `mark_commission_settled` | `chargeId` or `chargeIds[]`, `commissionPaymentMethod?` |
+| `settle_all_provider_commission` | `providerId`, `commissionPaymentMethod?` |
+| `send_commission_reminders` | — (emails every provider with outstanding commission) |
+
+### Provider commission & settlement ledger
+
+Commission is a first-class platform revenue stream, independent of Supabase.
+
+- **Config** (`ProviderCommissionConfig`, one per provider, in `store.commissionConfigs`): `model` is either `per_reservation` (`percentBps` and/or `perReservationFeeCents`) or `monthly_rental` (`monthlyFeeCents`).
+- **Ledger** (`CommissionCharge` in `store.commissionCharges`): `status` flows `due → pending_confirmation → settled`.
+  - Reservation charges are created by `recordReservationCommission(booking)` when a booking becomes `completed`/paid (idempotent on `periodKey = booking.id`).
+  - Monthly charges are created by `ensureAllMonthlyCommissionCharges()` (idempotent on `periodKey = YYYY-MM`), invoked whenever the ledger is read.
+- **Money**: integer cents, `currency` snapshot per charge; `providerName`/`providerBusinessName` are denormalized for exports.
+- **Actions**: provider declares a payment (`request_commission_payment`), admin confirms (`mark_commission_settled` / `settle_all_provider_commission`). A daily cron (`GET/POST /api/cron/commission-reminders`, guarded by `CRON_SECRET`) emails outstanding balances via `sendCommissionReminders()` in `lib/notifications.server.ts`.
+- **UI**: admin `Commissions` tab (plan setup per provider, totals) and `Settlements` tab (filterable ledger, CSV/PDF export, bulk settle); provider `/dashboard` → `Wallet`-icon `Commissions` tab (due/pending/settled cards, plan card, select-and-declare payment, history + CSV).
+
+## 11. UI and design conventions
+
+- Palette: navy `#0A1628` (primary text/dark buttons), blue `#0E63B0` (links/CTAs), hover `#0A4A8A`, teal `#0D9488` (verified/success accents), page background `#F8FAFC`, cards `bg-white` + `border-slate-200` + `rounded-2xl`.
+- Typography: system sans (`font-display` maps to sans). Numeric/money elements use `font-mono` and `tabular-nums`.
+- Icons from `lucide-react`; animation from `motion/react` (used in header/home). Reduced-motion styles exist in `globals.css`.
+- Dashboards follow: local `useState` drafts → `fastFetch` payload in one GET → `mutateApi` POST per action → invalidate dashboard caches → `notice`/`error` banners → reload payload.
+- Components are function components and mostly single-file. Client files start with `'use client'`.
+- Accessibility patterns exist: `aria-label`, `aria-pressed`, `role="group"`, focus styles. Preserve them.
+- Plain `<img>` is used widely (images are `unoptimized`); `BrandLogo` uses `next/image`. Lint warns on `<img>`; do not mass-migrate unless asked.
+
+## 12. Recipes
+
+**Add a dashboard mutation**
+1. Add the action string + field types to the route's `body.action` union.
+2. Implement the branch using existing store helpers; call `bumpStoreVersion()` and the relevant `sync*ToSupabase` helper.
+3. Return a JSON payload; on validation failure return `{ error }` with an appropriate status.
+4. Call it from the page with `mutateApi(url, 'POST', { action, ... }, ['/api/dashboard/...', ...])`.
+
+**Add a public page**
+- Create `app/<route>/page.tsx`. If it reads the mutable store as a server component, add `export const dynamic = 'force-dynamic'`. For Next 15, dynamic params are `Promise` (`const { id } = await params`).
+- Reuse `formatMoney`, `formatDuration`, `formatDateLabel`, `formatTime12h`, and `BrandLogo`.
+
+**Add a field to the store**
+1. Update the interface in `lib/types.ts` and `ReserveStore` in `lib/store.server.ts`.
+2. Add defaults in `createSeedStore()` **and** backfill logic in `hydrateStore()` (existing persisted stores need it).
+3. Include it in any Supabase mapping/DDL you touch.
+4. Because `hydrateStore` spreads seed then parsed data, top-level user/professional fields are preserved; nested settings require explicit merging.
+
+**Search or fetch on the client**
+- Use `fastFetch<T>(url, { ttlMs?, forceRefresh?, signal? })`; it dedupes in-flight requests and caches for 20 s.
+- Use `mutateApi<T>(url, 'POST'|'PATCH'|'DELETE', body, invalidatePrefixes)` so dashboards refresh.
+- Use `prefetchUrl(url)` for hover/intent prefetch.
+
+## 13. Environment variables
+
+| Var | Used by |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase clients (also `SUPABASE_URL` fallback server-side) |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon auth |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase admin client (DB mirror, auth admin) |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google Identity Services client id for the "Continue with Google" button; when empty the button explains that Google sign-in is not configured |
+| `CRON_SECRET` | Guards `GET/POST /api/cron/commission-reminders` (`Authorization: Bearer <secret>`); the daily commission-reminder job is skipped when unset |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | Fallback application-level SMTP (used when custom SMTP is not enabled in the Admin Console) |
+| `SMTP_FROM` / `SMTP_FROM_NAME` / `SMTP_FROM_EMAIL` / `SMTP_REPLY_TO` | From/Reply-To overrides |
+| `SUPABASE_EMAIL_FROM` | From header |
+| `WHATSAPP_WEBHOOK_URL` | WhatsApp delivery (not in `.env.example`; add it if needed) |
+| `DISABLE_HMR` | `next.config.ts`: disables webpack watch when `"true"` |
+| `APP_URL` | Listed in `.env.example` but **not referenced** in code |
+
+Supabase env values are validated heuristically; placeholders containing `YOUR_` / `MY_`, short keys, or non-http URLs count as "not configured" and the app silently stays on the local store.
+
+## 14. Seed content
+
+- 6 providers across 6 categories, each with 3 services, weekly hours, gallery/cover images, geo coordinates, currency and platform fee.
+- 2 customer accounts, 7 bookings (mixed statuses/payment), 5 published reviews, saved pros for both customers.
+- Some seeded bookings/reviews reference an external customer id (`user-customer-ext-1`) that has **no** `UserAccount` record; treat it as historical/imported data.
+- 2 blog posts (`studio_detail_1.jpg`, `bento_workspace_cockpit.jpg`).
+- Default settings: tax 8.5%, lead 2 h, USD default, fee \$5 (500 cents), gallery cap 6, payment methods `card, wallet, cash, apple_pay, upi, hsa, invoice`; categories: Beauty & Grooming, Health & Wellness, Fitness & Movement, Creative & Photo, Education & Music, Home & Consulting.
+- Local addresses: San Francisco landmarks + Mumbai/Bandra West.
+
+## 15. Known limitations & gotchas
+
+Read this before "fixing" behavior — several of these are deliberate demo shortcuts.
+
+1. **Permissive dashboard APIs.** `GET /api/dashboard/customer` and `.../professional` fall back to the seeded default user/provider when the session is missing or the wrong role; their POST actions do not verify role/ownership. `GET /api/dashboard/admin` returns the full payload to anyone (it only sets `isAuthorizedAdmin`), while admin POST mutations are enforced. `PATCH /api/bookings` is unauthenticated. Do not rely on these for security; if you add a sensitive action, add an explicit authorization check.
+2. **Store is process-local.** Concurrent server instances diverge; the JSON file path is `/tmp` (relative to the current drive on Windows). Restart or `npm run clean` does not reset it — delete the persisted file.
+3. **Supabase schemas disagree.** `supabase/schema.sql` uses text ids (`profiles.id text`), while `supabase/migrations/20261113_seed_demo_data.sql` creates `profiles.id uuid`. The store syncs text ids like `user-...`, so writes fail against the uuid schema and are silently swallowed. Pick one schema before enabling real persistence.
+4. **Duplicate profile bootstrapping.** Store sync pushes `password_hash` into `profiles`, duplicating Supabase Auth; keep this in mind for any auth hardening.
+5. **Reset codes are in memory** and vanish on restart. Forgotten codes cannot be recovered.
+6. **Email/WhatsApp are optional.** Without Supabase/SMTP or `WHATSAPP_WEBHOOK_URL`, records are logged as `queued_preview`; the UI still shows success.
+7. **Simulated payments.** Card/Apple Pay/UPI are marked paid without a gateway; wallet balance is pure local state. No Stripe/etc.
+8. **Settings not enforced:** `bookingLeadHours`, `smsRemindersEnabled`, and `autoApproveProviders` are stored/displayed only. `computeAvailableSlots` ignores lead time, past dates, booking duration overlap (only exact start-time collisions), and staff count.
+9. **Auth surface:** cookies are not signed; `reserveme_role` is client-writable; no middleware protection for `/admin`, `/dashboard`, `/customer`.
+10. **`switchRole` is a stub**; `lib/supabase.client.ts` is currently unused.
+11. **Lint has 3 pre-existing `@next/next/no-img-element` warnings** (admin/dashboard avatars). No errors; builds ignore lint.
+12. **Multiple `description` names:** professional `update_profile` uses `descriptionText` for the business description; do not confuse it with `ServiceItem.description`.
+13. **Two sitemaps:** Next generates `/sitemap.xml` (`app/sitemap.ts`), and a custom `/site.xml` route exists; both are advertised in `robots.ts`.
+14. **Image sources:** files under `src/assets/images/` are not served by Next; runtime assets live in `public/`. Blog/`gallery` fields store either `/images/...` paths or `imageFileName` values prefixed by the page.
+15. **FX rates are static.** `lib/currency.ts` converts dashboard money with a fixed `CURRENCY_PER_USD` table; there is no live rate feed, so converted figures are indicative. Aggregates without a source currency are treated as USD.
+16. **Google sign-in needs configuration.** Without `NEXT_PUBLIC_GOOGLE_CLIENT_ID` the button reports that Google sign-in is unavailable; the ID token is verified against Google's `tokeninfo` endpoint (no client secret is used).
+17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
+
+## 16. Validation checklist
+
+For any change:
+
+```powershell
+npx tsc --noEmit
+npm run lint        # note the pre-existing site-header error
+npm run build
+```
+
+Then smoke-test the affected flow in `npm run dev`:
+
+- Public: `/`, `/find-pro` (search + filters + map), `/provider/pro-elena`, `/book?provider=pro-elena`, `/blog`, `/industries`, `/api/professionals`.
+- Customer: sign in `maya@example.com` / `Reserve123!` → `/customer` (book/reschedule/cancel, review, wallet top-up).
+- Professional: sign in `elena@ateliervance.com` → `/dashboard` (queue reorder, POS add/remove + checkout, service CRUD, hours, gallery, profile).
+- Admin: sign in `admin@reserveme.org` → `/admin` (verify provider, Add Provider, commission plan + Settlements ledger, settings, categories, addresses, review moderation, logs).
+- Commission API round-trip: `GET /api/dashboard/admin` → note a `due` charge id → provider `POST /api/dashboard/professional {action:'request_commission_payment', chargeIds}` → admin `POST /api/dashboard/admin {action:'mark_commission_settled', chargeIds}`.
+- SEO: `/sitemap.xml`, `/site.xml`, `/llms.txt`, `/robots.txt`.
+
+Reset demo state by deleting the persisted `/tmp/reserveme-store-v3.json` (or the `\tmp\...` equivalent on Windows) and restarting.
+
+## 17. Change-safety rules for agents
+
+- Keep the cents-integer money model; never introduce floats for money math.
+- Route every store mutation through `bumpStoreVersion()` and mirror to Supabase with the appropriate `sync*` helper.
+- Add new persisted fields to both `createSeedStore()` and `hydrateStore()`, **and** to the `getStore()` backfill guard (`Array.isArray(...)` checks) so long-running dev servers don't hit `undefined` collections.
+- Do not import server-only modules into client components.
+- Prefer existing helpers (`computeBookingTotals`, `computeAvailableSlots`, `formatMoney`, etc.) over new duplicates.
+- Keep `lib/types.ts` the single source of truth for shared shapes.
+- When adding an API action, update the action union, handler, and the dashboard caller together; invalidate the affected cache prefixes.
+- Do not add dependencies for formatting, dates, or icons — `lib/format.ts`, `Intl`, and `lucide-react` already cover them.
+- Do not commit `.env*` secrets; `.gitignore` excludes every `.env*` except `.env.example`.
+- Include the `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>` trailer on commits.

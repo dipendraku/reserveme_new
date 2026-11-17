@@ -1,11 +1,21 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Globe2, Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
+import { withLoading } from '@/lib/loading-bus';
+
+interface PublicCountry {
+  code: string;
+  name: string;
+  currency: string;
+  currencySymbol: string;
+  dialCode: string;
+  isDefault: boolean;
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -15,10 +25,39 @@ export default function SignupPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [countries, setCountries] = useState<PublicCountry[]>([]);
+  const [countryCode, setCountryCode] = useState('');
+  const [countriesLoading, setCountriesLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/countries', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { countries?: PublicCountry[]; defaultCountry?: string | null }) => {
+        if (!active) return;
+        const list = Array.isArray(data.countries) ? data.countries : [];
+        setCountries(list);
+        setCountryCode((previous) => previous || data.defaultCountry || list[0]?.code || '');
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setCountriesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const selectedCountry = useMemo(
+    () => countries.find((country) => country.code === countryCode) ?? null,
+    [countries, countryCode]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,22 +71,30 @@ export default function SignupPage() {
       setError('Passwords do not match.');
       return;
     }
+    if (!countryCode) {
+      setError('Please select the country you are in. ReserveMe is only available in supported countries.');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'signup',
-          role: 'customer',
-          name,
-          email,
-          password,
-          phone,
-          address,
-        }),
-      });
+      const res = await withLoading(() =>
+        fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'signup',
+            role: 'customer',
+            name,
+            email,
+            password,
+            phone,
+            address,
+            city: selectedCountry?.name ?? '',
+            countryCode,
+          }),
+        })
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create account.');
       await refreshSession();
@@ -108,28 +155,96 @@ export default function SignupPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-slate-600">Password</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min. 6 characters"
-                className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-[#0E63B0] focus:outline-none"
-              />
+              <div className="relative mt-1">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  autoComplete="new-password"
+                  className="h-10 w-full rounded-lg border border-slate-200 pl-3 pr-11 text-sm focus:border-[#0E63B0] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-slate-700"
+                >
+                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600">
                 Confirm Password
               </label>
+              <div className="relative mt-1">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  autoComplete="new-password"
+                  className="h-10 w-full rounded-lg border border-slate-200 pl-3 pr-11 text-sm focus:border-[#0E63B0] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((value) => !value)}
+                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-slate-400 hover:text-slate-700"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="size-4" />
+                  ) : (
+                    <Eye className="size-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Country</label>
+              <div className="relative mt-1">
+                <Globe2 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <select
+                  required
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  disabled={countriesLoading || countries.length === 0}
+                  className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-[#0E63B0] focus:outline-none disabled:bg-slate-50"
+                >
+                  {countriesLoading && <option value="">Loading countries…</option>}
+                  {!countriesLoading && countries.length === 0 && (
+                    <option value="">No countries available</option>
+                  )}
+                  {countries.map((country) => (
+                    <option key={country.code} value={country.code}>
+                      {country.name}
+                      {country.dialCode ? ` (${country.dialCode})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Currency</label>
               <input
-                type="password"
-                required
-                minLength={6}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter password"
-                className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-[#0E63B0] focus:outline-none"
+                type="text"
+                readOnly
+                value={
+                  selectedCountry
+                    ? `${selectedCountry.currency} ${selectedCountry.currencySymbol}`
+                    : '—'
+                }
+                className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm text-[#0A1628]"
               />
             </div>
           </div>
@@ -141,7 +256,11 @@ export default function SignupPage() {
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+1 (415) 555-0199"
+                placeholder={
+                  selectedCountry?.dialCode
+                    ? `${selectedCountry.dialCode} 98XXXXXXXX`
+                    : '+977 98XXXXXXXX'
+                }
                 className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-[#0E63B0] focus:outline-none"
               />
             </div>
@@ -151,7 +270,7 @@ export default function SignupPage() {
                 type="text"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="500 Market St"
+                placeholder="Street / area"
                 className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-[#0E63B0] focus:outline-none"
               />
             </div>

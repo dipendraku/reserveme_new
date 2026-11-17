@@ -25,7 +25,7 @@ const INDUSTRY_META: Record<string, { title: string; subtitle: string; icon: any
     benefits: [
       'Itemized service billing with integrated tax and flat platform charges',
       'Client CRM history tracking total visits and lifetime spend',
-      'Custom Supabase Custom Email notifications for visit reminders and updates',
+      'Application SMTP email notifications for visit reminders and updates',
     ],
   },
   'fitness-movement': {

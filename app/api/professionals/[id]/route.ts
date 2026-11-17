@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { computeAvailableSlots, getStore } from '@/lib/store.server';
+import { computeAvailableSlots, getStore, resolveCountryPricing } from '@/lib/store.server';
 
 export async function GET(
   request: Request,
@@ -28,6 +28,8 @@ export async function GET(
     ? computeAvailableSlots(provider, date, selectedService.durationMin)
     : [];
 
+  const marketPricing = resolveCountryPricing(provider.country || provider.city);
+
   return NextResponse.json(
     {
       professional: {
@@ -39,9 +41,9 @@ export async function GET(
       selectedServiceId: selectedService?.id ?? null,
       availableSlots,
       pricingConfig: {
-        taxPercent: store.settings.taxPercent,
-        defaultPlatformFeeCents: store.settings.defaultPlatformFeeCents,
-        defaultCurrency: store.settings.defaultCurrency,
+        taxPercent: marketPricing.taxPercent,
+        defaultPlatformFeeCents: marketPricing.platformFeeCents,
+        defaultCurrency: provider.currency || marketPricing.currency,
       },
     },
     {

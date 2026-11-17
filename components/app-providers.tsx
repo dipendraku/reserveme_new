@@ -1,6 +1,8 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { LoadingProvider } from '@/components/loading-provider';
+import { withLoading } from '@/lib/loading-bus';
 import type { UserAccount, UserRole } from '@/lib/types';
 
 interface AppContextValue {
@@ -42,7 +44,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await fetch('/api/auth/session', { method: 'DELETE' });
+      await withLoading(async () => {
+        await fetch('/api/auth/session', { method: 'DELETE' });
+      });
     } catch {
       // Ignore transient network errors.
     }
@@ -72,5 +76,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     [user, isSessionLoading, refreshSession, logout, switchRole]
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      <LoadingProvider>{children}</LoadingProvider>
+    </AppContext.Provider>
+  );
 }

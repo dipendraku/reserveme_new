@@ -1,18 +1,57 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { randomInt } from 'node:crypto';
-import { sendTransactionalEmail } from '@/lib/email.server';
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import { isEmailConfigured, sendTransactionalEmail } from '@/lib/email.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus, getSupabaseServerAnon } from '@/lib/supabase.server';
 import {
   bumpStoreVersion,
+  getDefaultServedCountry,
   getStore,
+  isCountryServed,
+  resolveCountryPricing,
   setUserPassword,
   syncUserToSupabase,
   verifyUserPassword,
 } from '@/lib/store.server';
+import {
+  createLoginChallenge,
+  getLoginChallenge,
+  getTwoFactorPolicy,
+  isTwoFactorRequiredFor,
+  maskEmail,
+  refreshLoginChallengeCode,
+  resolveChallengeMethod,
+  verifyLoginChallenge,
+} from '@/lib/two-factor.server';
 import type { UserAccount, UserRole } from '@/lib/types';
 
-const passwordResetCodes = new Map<string, { userId: string; code: string; expiresAt: number }>();
+const passwordResetCodes = new Map<
+  string,
+  { userId: string; code: string; expiresAt: number; attempts: number }
+>();
+const resetRequestCooldowns = new Map<string, number>();
+
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+
+function secureCodeEquals(expected: string, actual: string): boolean {
+  const expectedBuffer = Buffer.from(expected);
+  const actualBuffer = Buffer.from(actual);
+  return (
+    expectedBuffer.length === actualBuffer.length &&
+    timingSafeEqual(expectedBuffer, actualBuffer)
+  );
+}
+
+function pruneResetState(now: number) {
+  for (const [email, entry] of passwordResetCodes) {
+    if (entry.expiresAt < now) passwordResetCodes.delete(email);
+  }
+  for (const [email, timestamp] of resetRequestCooldowns) {
+    if (now - timestamp > RESET_RESEND_COOLDOWN_MS) resetRequestCooldowns.delete(email);
+  }
+}
 
 function setSessionCookies(res: NextResponse, user: UserAccount) {
   res.cookies.set('reserveme_uid', user.id, {
@@ -31,6 +70,68 @@ function setSessionCookies(res: NextResponse, user: UserAccount) {
 function clearSessionCookies(res: NextResponse) {
   res.cookies.set('reserveme_uid', '', { path: '/', maxAge: 0 });
   res.cookies.set('reserveme_role', '', { path: '/', maxAge: 0 });
+}
+
+/**
+ * Starts the second factor for a password-verified account. Returns the JSON
+ * payload the client needs (challenge id + method + masked email) or a plain
+ * session response when two-step authentication is not required.
+ */
+async function beginSessionOrChallenge(user: UserAccount) {
+  const policy = getTwoFactorPolicy();
+  const method = isTwoFactorRequiredFor(user, policy) ? resolveChallengeMethod(user, policy) : null;
+
+  if (!method) {
+    user.lastActiveAt = new Date().toISOString();
+    bumpStoreVersion();
+    void syncUserToSupabase(user);
+    const res = NextResponse.json({ user });
+    setSessionCookies(res, user);
+    return res;
+  }
+
+  if (method === 'email' && !isEmailConfigured()) {
+    // Fail open only when nothing else is possible, and tell the client why.
+    user.lastActiveAt = new Date().toISOString();
+    bumpStoreVersion();
+    const res = NextResponse.json({
+      user,
+      twoFactorSkipped: 'email_not_configured',
+    });
+    setSessionCookies(res, user);
+    return res;
+  }
+
+  const { challenge, code } = createLoginChallenge(user, method);
+
+  if (method === 'email' && code) {
+    const sent = await sendTransactionalEmail({
+      to: user.email,
+      recipientName: user.name,
+      subject: 'Your ReserveMe sign-in verification code',
+      template: 'password_reset',
+      text: `Your ReserveMe sign-in verification code is ${code}. It expires in 10 minutes.\n\nIf you did not try to sign in, change your password immediately.`,
+    });
+    if (sent.deliveryStatus !== 'sent') {
+      return NextResponse.json(
+        { error: 'We could not send your verification code. Please try again.' },
+        { status: 502 }
+      );
+    }
+  }
+
+  return NextResponse.json({
+    requiresTwoFactor: true,
+    challengeId: challenge.id,
+    method,
+    maskedEmail: maskEmail(user.email),
+    role: user.role,
+    name: user.name,
+    message:
+      method === 'email'
+        ? `Enter the 6-digit code we emailed to ${maskEmail(user.email)}.`
+        : 'Enter the 6-digit code from your authenticator app.',
+  });
 }
 
 export async function GET() {
@@ -90,7 +191,14 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
-    action?: 'login' | 'signup' | 'forgot_password' | 'reset_password';
+    action?:
+      | 'login'
+      | 'signup'
+      | 'forgot_password'
+      | 'reset_password'
+      | 'verify_two_factor'
+      | 'resend_two_factor'
+      | 'google_login';
     role?: UserRole;
     email?: string;
     password?: string;
@@ -99,17 +207,49 @@ export async function POST(request: Request) {
     city?: string;
     address?: string;
     avatarUrl?: string;
+    countryCode?: string;
     code?: string;
     newPassword?: string;
+    challengeId?: string;
+    credential?: string;
   };
 
   const store = getStore();
 
   if (body.action === 'forgot_password') {
     const email = (body.email ?? '').trim().toLowerCase();
-    if (!email || !email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ error: 'Enter a valid account email.' }, { status: 400 });
     }
+
+    if (!isEmailConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            'Email delivery is not configured yet. Ask an administrator to set up SMTP in the Admin Console.',
+          emailConfigured: false,
+        },
+        { status: 503 }
+      );
+    }
+
+    const now = Date.now();
+    pruneResetState(now);
+
+    const lastRequest = resetRequestCooldowns.get(email);
+    if (lastRequest && now - lastRequest < RESET_RESEND_COOLDOWN_MS) {
+      const retryAfterSeconds = Math.ceil(
+        (RESET_RESEND_COOLDOWN_MS - (now - lastRequest)) / 1000
+      );
+      return NextResponse.json(
+        {
+          error: `Please wait ${retryAfterSeconds}s before requesting another code.`,
+          retryAfterSeconds,
+        },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } }
+      );
+    }
+    resetRequestCooldowns.set(email, now);
 
     const user = store.users.find((account) => account.email.toLowerCase() === email);
     if (user && !user.suspended) {
@@ -117,28 +257,82 @@ export async function POST(request: Request) {
       passwordResetCodes.set(email, {
         userId: user.id,
         code,
-        expiresAt: Date.now() + 15 * 60 * 1000,
+        expiresAt: now + RESET_CODE_TTL_MS,
+        attempts: 0,
       });
-      await sendTransactionalEmail({
+
+      const emailLog = await sendTransactionalEmail({
         to: user.email,
         recipientName: user.name,
-        subject: 'Your ReserveMe password reset code',
+        subject: 'Your ReserveMe verification code',
         template: 'password_reset',
-        text: `Your ReserveMe password reset code is ${code}. It expires in 15 minutes. If you did not request this, you can ignore this email.`,
+        text: `Your ReserveMe password reset code is ${code}.\n\nEnter this 6-digit code in the password reset form. It expires in 15 minutes. If you did not request this, you can safely ignore this email.`,
       });
+
+      if (emailLog.deliveryStatus !== 'sent') {
+        passwordResetCodes.delete(email);
+        return NextResponse.json(
+          {
+            error:
+              'The reset code could not be delivered. Please try again or contact the administrator.',
+            emailConfigured: true,
+          },
+          { status: 502 }
+        );
+      }
     }
 
-    return NextResponse.json({ message: 'If that account exists, a reset code has been sent.' });
+    return NextResponse.json({
+      message: 'If that account exists, a 6-digit reset code has been sent.',
+      expiresInMinutes: RESET_CODE_TTL_MS / 60_000,
+      resendAfterSeconds: RESET_RESEND_COOLDOWN_MS / 1000,
+      emailConfigured: true,
+    });
   }
 
   if (body.action === 'reset_password') {
     const email = (body.email ?? '').trim().toLowerCase();
     const code = (body.code ?? '').trim();
     const newPassword = body.newPassword ?? '';
+
+    if (!/^\d{6}$/.test(code)) {
+      return NextResponse.json(
+        { error: 'Enter the 6-digit code from your email.' },
+        { status: 400 }
+      );
+    }
+
+    const now = Date.now();
+    pruneResetState(now);
+
     const reset = passwordResetCodes.get(email);
-    if (!reset || reset.expiresAt < Date.now() || reset.code !== code) {
+    if (!reset) {
+      return NextResponse.json(
+        { error: 'Reset code is invalid or expired. Request a new code.' },
+        { status: 400 }
+      );
+    }
+    if (reset.expiresAt < now) {
       passwordResetCodes.delete(email);
-      return NextResponse.json({ error: 'Reset code is invalid or expired. Request a new code.' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Reset code has expired. Request a new code.' },
+        { status: 400 }
+      );
+    }
+    if (!secureCodeEquals(reset.code, code)) {
+      reset.attempts += 1;
+      const attemptsRemaining = Math.max(0, RESET_MAX_ATTEMPTS - reset.attempts);
+      if (attemptsRemaining === 0) passwordResetCodes.delete(email);
+      return NextResponse.json(
+        {
+          error:
+            attemptsRemaining === 0
+              ? 'Too many incorrect attempts. Request a new code.'
+              : 'That code does not match. Check your email and try again.',
+          attemptsRemaining,
+        },
+        { status: 400 }
+      );
     }
     if (newPassword.length < 6) {
       return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
@@ -165,6 +359,15 @@ export async function POST(request: Request) {
       }
     }
     void syncUserToSupabase(user);
+
+    await sendTransactionalEmail({
+      to: user.email,
+      recipientName: user.name,
+      subject: 'Your ReserveMe password was changed',
+      template: 'password_reset',
+      text: `Hi ${user.name},\n\nYour ReserveMe password was updated successfully. If you did not make this change, contact support@reserveme.org immediately.`,
+    });
+
     return NextResponse.json({ message: 'Password updated. You can now sign in.' });
   }
 
@@ -199,15 +402,14 @@ export async function POST(request: Request) {
             walletBalanceCents: 0,
             savedPaymentMethods: [],
             walletTransactions: [],
-            createdAt: new Date().toISOString(),
+              createdAt: new Date().toISOString(),
             lastActiveAt: new Date().toISOString(),
+              twoFactor: null,
           };
           store.users.push(newUser);
           setUserPassword(newUser.id, password);
           void syncUserToSupabase(newUser);
-          const res = NextResponse.json({ user: newUser });
-          setSessionCookies(res, newUser);
-          return res;
+            return beginSessionOrChallenge(newUser);
         }
       }
       return NextResponse.json(
@@ -245,13 +447,170 @@ export async function POST(request: Request) {
       );
     }
 
-    existing.lastActiveAt = new Date().toISOString();
-    bumpStoreVersion();
-    void syncUserToSupabase(existing);
+    return beginSessionOrChallenge(existing);
+  }
 
-    const res = NextResponse.json({ user: existing });
-    setSessionCookies(res, existing);
+  if (body.action === 'verify_two_factor') {
+    const challengeId = (body.challengeId ?? '').trim();
+    const code = (body.code ?? '').trim();
+    if (!challengeId || !code) {
+      return NextResponse.json(
+        { error: 'Enter the 6-digit verification code.' },
+        { status: 400 }
+      );
+    }
+
+    const result = verifyLoginChallenge(challengeId, code);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 401 });
+
+    const user = store.users.find((candidate) => candidate.id === result.userId);
+    if (!user || user.suspended) {
+      return NextResponse.json({ error: 'Account unavailable.' }, { status: 403 });
+    }
+
+    bumpStoreVersion();
+    void syncUserToSupabase(user);
+    const res = NextResponse.json({ user });
+    setSessionCookies(res, user);
     return res;
+  }
+
+  if (body.action === 'resend_two_factor') {
+    const challengeId = (body.challengeId ?? '').trim();
+    const challenge = getLoginChallenge(challengeId);
+    if (!challenge || challenge.method !== 'email') {
+      return NextResponse.json(
+        { error: 'This verification session expired. Sign in again.' },
+        { status: 400 }
+      );
+    }
+    if (Date.now() - challenge.lastSentAt < 60_000) {
+      const retryAfterSeconds = Math.ceil((60_000 - (Date.now() - challenge.lastSentAt)) / 1000);
+      return NextResponse.json(
+        { error: `Please wait ${retryAfterSeconds}s before requesting another code.` },
+        { status: 429 }
+      );
+    }
+
+    const user = store.users.find((candidate) => candidate.id === challenge.userId);
+    const code = refreshLoginChallengeCode(challengeId);
+    if (!user || !code) {
+      return NextResponse.json({ error: 'Unable to resend the code.' }, { status: 400 });
+    }
+
+    const sent = await sendTransactionalEmail({
+      to: user.email,
+      recipientName: user.name,
+      subject: 'Your ReserveMe sign-in verification code',
+      template: 'password_reset',
+      text: `Your ReserveMe sign-in verification code is ${code}. It expires in 10 minutes.`,
+    });
+    if (sent.deliveryStatus !== 'sent') {
+      return NextResponse.json({ error: 'The code could not be delivered.' }, { status: 502 });
+    }
+
+    return NextResponse.json({
+      message: `A new code was sent to ${maskEmail(user.email)}.`,
+      resendAfterSeconds: 60,
+    });
+  }
+
+  if (body.action === 'google_login') {
+    const credential = (body.credential ?? '').trim();
+    const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? process.env.GOOGLE_CLIENT_ID ?? '';
+    if (!clientId) {
+      return NextResponse.json(
+        { error: 'Google sign-in is not configured for this deployment.' },
+        { status: 503 }
+      );
+    }
+    if (!credential) {
+      return NextResponse.json({ error: 'Missing Google credential.' }, { status: 400 });
+    }
+
+    let profile: { email?: string; emailVerified?: boolean; name?: string; picture?: string } = {};
+    try {
+      const verifyRes = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`,
+        { cache: 'no-store' }
+      );
+      if (!verifyRes.ok) {
+        return NextResponse.json({ error: 'Google sign-in could not be verified.' }, { status: 401 });
+      }
+      const tokenInfo = (await verifyRes.json()) as {
+        aud?: string;
+        email?: string;
+        email_verified?: string | boolean;
+        name?: string;
+        picture?: string;
+      };
+      if (tokenInfo.aud !== clientId) {
+        return NextResponse.json(
+          { error: 'Google token was issued for another application.' },
+          { status: 401 }
+        );
+      }
+      profile = {
+        email: tokenInfo.email,
+        emailVerified: tokenInfo.email_verified === true || tokenInfo.email_verified === 'true',
+        name: tokenInfo.name,
+        picture: tokenInfo.picture,
+      };
+    } catch {
+      return NextResponse.json({ error: 'Google sign-in could not be verified.' }, { status: 401 });
+    }
+
+    const email = (profile.email ?? '').trim().toLowerCase();
+    if (!email || !profile.emailVerified) {
+      return NextResponse.json(
+        { error: 'Your Google account email is not verified.' },
+        { status: 401 }
+      );
+    }
+
+    let user = store.users.find((candidate) => candidate.email.toLowerCase() === email) ?? null;
+
+    if (user?.suspended) {
+      return NextResponse.json(
+        { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
+        { status: 403 }
+      );
+    }
+
+    if (!user) {
+      const defaultCountry = getDefaultServedCountry();
+      const newUser: UserAccount = {
+        id: `user-${Date.now().toString(36)}`,
+        name: profile.name?.trim() || email.split('@')[0],
+        email,
+        phone: '',
+        role: 'customer',
+        authProvider: 'google',
+        avatarUrl: profile.picture || '/images/pro_avatar_sophia.jpg',
+        address: '',
+        city: defaultCountry ? defaultCountry.name : '',
+        countryCode: defaultCountry?.code,
+        currency: defaultCountry?.currency,
+        suspended: false,
+        walletBalanceCents: 0,
+        savedPaymentMethods: [],
+        walletTransactions: [],
+        createdAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+        twoFactor: null,
+      };
+      store.users.push(newUser);
+      bumpStoreVersion();
+      void syncUserToSupabase(newUser);
+      user = newUser;
+    } else if (user.authProvider !== 'google') {
+      // Link the Google identity to the existing password account.
+      user.authProvider = user.authProvider ?? 'password';
+      user.avatarUrl = user.avatarUrl || profile.picture || '';
+      bumpStoreVersion();
+    }
+
+    return beginSessionOrChallenge(user);
   }
 
   if (body.action === 'signup') {
@@ -292,6 +651,24 @@ export async function POST(request: Request) {
       );
     }
 
+    // Country gating: registration is only allowed for countries the admin serves.
+    const requestedCountry = (body.countryCode ?? '').trim().toUpperCase();
+    const fallbackCountry = getDefaultServedCountry();
+    const countryCode = requestedCountry || fallbackCountry?.code || '';
+
+    if (!countryCode || !isCountryServed(countryCode)) {
+      return NextResponse.json(
+        {
+          error:
+            'ReserveMe is not available in that country yet. Please choose one of the supported countries.',
+          countryNotServed: true,
+        },
+        { status: 400 }
+      );
+    }
+
+    const pricing = resolveCountryPricing(countryCode);
+
     const supabaseAdmin = getSupabaseAdmin();
     if (supabaseAdmin) {
       await supabaseAdmin.auth.admin
@@ -299,7 +676,7 @@ export async function POST(request: Request) {
           email,
           password,
           email_confirm: true,
-          user_metadata: { full_name: name, role: 'customer' },
+          user_metadata: { full_name: name, role: 'customer', country: countryCode },
         })
         .catch(() => undefined);
     }
@@ -309,12 +686,14 @@ export async function POST(request: Request) {
       id: userId,
       name,
       email,
-      phone: body.phone?.trim() || '+1 (415) 555-0199',
+      phone: body.phone?.trim() || '',
       role: 'customer',
       authProvider: 'password',
       avatarUrl: '/images/pro_avatar_sophia.jpg',
-      address: body.address?.trim() || 'San Francisco, CA',
-      city: body.city?.trim() || 'San Francisco, CA',
+      address: body.address?.trim() || '',
+      city: body.city?.trim() || '',
+      countryCode,
+      currency: pricing.currency,
       suspended: false,
       walletBalanceCents: 0,
       savedPaymentMethods: [],

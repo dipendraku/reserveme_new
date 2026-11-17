@@ -38,12 +38,48 @@ export interface UserAccount {
   avatarUrl: string;
   address: string;
   city: string;
+  /** ISO 3166-1 alpha-2 country code selected at registration (must be a served country). */
+  countryCode?: string;
+  /** Currency derived from `countryCode` at registration time. */
+  currency?: string;
   suspended: boolean;
   walletBalanceCents: number;
   savedPaymentMethods: SavedPaymentMethod[];
   walletTransactions: WalletTransaction[];
   createdAt: string;
   lastActiveAt: string;
+  /** Two-step authentication enrolment for this account. */
+  twoFactor?: UserTwoFactorState | null;
+}
+
+export type TwoFactorMethod = 'email' | 'authenticator';
+
+/**
+ * Per-account two-step enrolment. Never contains the TOTP seed or recovery
+ * codes — those live in `store.twoFactorSecrets` so they can never leak into an
+ * API payload that serialises a user.
+ */
+export interface UserTwoFactorState {
+  enabled: boolean;
+  method: TwoFactorMethod;
+  enabledAt?: string;
+}
+
+/** Server-only secrets for two-step authentication, keyed by user id. */
+export interface TwoFactorSecretRecord {
+  /** Base32 TOTP seed (authenticator method). */
+  secret?: string;
+  /** Unused one-time recovery codes. */
+  recoveryCodes?: string[];
+}
+
+/** Admin-controlled two-step authentication policy for the whole platform. */
+export interface TwoFactorPolicy {
+  enabled: boolean;
+  /** Methods users are allowed to pick. */
+  methods: { email: boolean; authenticator: boolean };
+  /** Force a challenge for these roles even before they enrol. */
+  requireFor: { admin: boolean; professional: boolean; customer: boolean };
 }
 
 export interface ServiceItem {
@@ -104,6 +140,7 @@ export interface ProfessionalProfile {
   weeklyHours: WeeklySlot[];
   services: ServiceItem[];
   distanceMiles?: number;
+  distance?: number;
 }
 
 export type BookingStatus = 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled';
@@ -189,10 +226,12 @@ export interface EmailLogRecord {
     | 'role_upgraded'
     | 'password_reset'
     | 'queue_alert'
+    | 'marketing'
     | 'system_test';
   bodyPreview: string;
-  provider: 'supabase' | 'supabase_smtp' | 'outbox';
+  provider: 'smtp' | 'outbox';
   deliveryStatus: 'sent' | 'queued_preview' | 'failed';
+  deliveryError?: string;
   createdAt: string;
 }
 
@@ -204,6 +243,62 @@ export interface WhatsappLogRecord {
   provider: 'whatsapp_webhook' | 'whatsapp_outbox';
   deliveryStatus: 'sent' | 'queued_preview' | 'failed';
   createdAt: string;
+}
+
+export interface SmtpSettings {
+  /** When true the values below override SMTP_* environment variables. */
+  enabled: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  password: string;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+}
+
+export type SmtpConfigSource = 'custom' | 'environment' | 'none';
+
+export interface SmtpPublicConfig {
+  configured: boolean;
+  source: SmtpConfigSource;
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+  passwordConfigured: boolean;
+}
+
+export type DistanceUnit = 'km' | 'mi';
+export type TimeFormat = '12h' | '24h';
+export type CurrencyDisplay = 'symbol' | 'code';
+
+/** Display/measurement preferences applied across the marketplace. */
+export interface UnitSettings {
+  distanceUnit: DistanceUnit;
+  timeFormat: TimeFormat;
+  currencyDisplay: CurrencyDisplay;
+}
+
+/**
+ * A country the marketplace serves. Controls registration availability,
+ * currency, tax and platform fee for that market.
+ */
+export interface ServedCountry {
+  code: string; // ISO 3166-1 alpha-2, e.g. IN
+  name: string;
+  currency: string; // ISO 4217, e.g. INR
+  currencySymbol: string; // ₹ / ₨
+  dialCode: string; // +91
+  timezone: string; // Asia/Kolkata
+  taxPercent: number;
+  platformFeeCents: number;
+  enabled: boolean;
+  isDefault: boolean;
 }
 
 export interface PlatformSettings {
@@ -223,7 +318,13 @@ export interface PlatformSettings {
   maxGalleryImagesPerPro: number;
   availablePaymentMethods: string[];
   twoStepAuthEnabled?: boolean;
+  /** Two-step authentication policy (email OTP and/or authenticator app). */
+  twoFactorPolicy: TwoFactorPolicy;
   localAddresses: LocalAddressEntry[];
+  smtp: SmtpSettings;
+  /** Markets this instance serves. Registration is restricted to enabled entries. */
+  servedCountries: ServedCountry[];
+  units: UnitSettings;
 }
 
 export interface BlogPost {
@@ -240,4 +341,102 @@ export interface BlogPost {
 
 export interface SessionState {
   user: UserAccount;
+}
+
+export type SubscriptionStatus = 'active' | 'expired' | 'cancelled' | 'suspended';
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  priceCentsPerMonth: number;
+  priceCentsPerYear: number;
+  features: string[];
+  limits: {
+    staffCount: number;
+    servicesCount: number;
+    bookingVolume: number;
+    reportsEnabled: boolean;
+    smsEnabled: boolean;
+    storageGb: number;
+  };
+}
+
+export interface ProviderSubscription {
+  id: string;
+  providerId: string;
+  providerBusinessName: string;
+  planId: string;
+  planName: string;
+  billingCycle: 'monthly' | 'yearly';
+  status: SubscriptionStatus;
+  startedAt: string;
+  renewsAt: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  summary: string;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export interface AdminServiceSummary {
+  id: string;
+  providerId: string;
+  providerName: string;
+  name: string;
+  category: string;
+  durationMin: number;
+  priceCents: number;
+  active: boolean;
+  currency: string;
+}
+
+/** How the platform charges a provider. */
+export type CommissionModel = 'per_reservation' | 'monthly_rental';
+
+export interface ProviderCommissionConfig {
+  providerId: string;
+  model: CommissionModel;
+  /** Percentage of each completed booking in basis points (1000 = 10%). */
+  percentBps: number;
+  /** Flat fee per completed reservation in minor units (used when percentBps = 0). */
+  perReservationFeeCents: number;
+  /** Recurring monthly platform charge in minor units. */
+  monthlyFeeCents: number;
+  currency: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+/** due → payable now; pending_confirmation → provider declared payment; settled → confirmed. */
+export type CommissionChargeStatus = 'due' | 'pending_confirmation' | 'settled';
+
+export interface CommissionCharge {
+  id: string;
+  providerId: string;
+  providerBusinessName: string;
+  providerName?: string;
+  type: 'reservation' | 'monthly';
+  bookingId?: string;
+  /** Booking id for reservation charges, or YYYY-MM for monthly charges. */
+  periodKey: string;
+  description: string;
+  amountCents: number;
+  currency: string;
+  status: CommissionChargeStatus;
+  paymentMethod?: string;
+  /** Provider-declared payment reference / note. */
+  paymentReference?: string;
+  paidAt?: string;
+  settledAt?: string;
+  settledBy?: string;
+  createdAt: string;
 }
