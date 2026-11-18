@@ -20,6 +20,7 @@ import {
   MessageSquare,
   Minus,
   Plus,
+  QrCode,
   ShieldCheck,
   Trash2,
   Users,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
+import { BookingQrCard } from '@/components/qr-code';
 import { AccountSecurity } from '@/components/security/account-security';
 import { fastFetch, mutateApi } from '@/lib/api-client';
 import { downloadCsv } from '@/lib/csv';
@@ -2109,6 +2111,38 @@ export default function ProfessionalDashboardPage() {
                     Gallery image cap reached. Remove a photo or ask Admin to raise your limit.
                   </p>
                 )}
+              </section>
+
+              {/* Booking QR for the storefront / counter */}
+              <section className="lg:col-span-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                        <QrCode className="size-4 text-[#0E63B0]" />
+                        <span>Booking QR Code</span>
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Print this code for your counter, receipts or flyers. Customers scan it, land
+                        on your provider page and book directly — sign-in and account verification
+                        are enforced before a reservation is accepted.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-4 max-w-sm">
+                    <BookingQrCard
+                      path={`/provider/${encodeURIComponent(payload.provider.id)}?src=qr`}
+                      title={payload.provider.businessName}
+                      subtitle="Scan to view services and book"
+                      fileName={`reserveme-${payload.provider.id}-booking-qr`}
+                      details={[
+                        payload.provider.name,
+                        payload.provider.address,
+                        payload.provider.phone,
+                      ].filter(Boolean)}
+                    />
+                  </div>
+                </div>
               </section>
             </div>
           )}

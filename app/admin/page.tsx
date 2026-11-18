@@ -29,6 +29,7 @@ import {
   MessageSquareWarning,
   Percent,
   Plus,
+  QrCode,
   Receipt,
   Search,
   Send,
@@ -47,6 +48,7 @@ import { useAppSession } from '@/components/app-providers';
 import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/workspace-shell';
 import { fastFetch, mutateApi } from '@/lib/api-client';
 import { AccountSecurity } from '@/components/security/account-security';
+import { BookingQrCard } from '@/components/qr-code';
 import { downloadCsv, printTableAsPdf } from '@/lib/csv';
 import { makeMoneyFormatter } from '@/lib/currency';
 import { formatDateLabel, formatTime12h } from '@/lib/format';
@@ -178,6 +180,7 @@ export default function AdminDashboardPage() {
 
   // Configure Professional Modal state
   const [editingPro, setEditingPro] = useState<ProfessionalProfile | null>(null);
+  const [qrProvider, setQrProvider] = useState<ProfessionalProfile | null>(null);
   const [proCurrency, setProCurrency] = useState('USD');
   const [proFeeDollars, setProFeeDollars] = useState('3');
   const [proGalleryCap, setProGalleryCap] = useState('6');
@@ -1337,6 +1340,14 @@ export default function AdminDashboardPage() {
                               className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
                             >
                               Account
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setQrProvider(pro)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                            >
+                              <QrCode className="size-3" />
+                              <span>QR</span>
                             </button>
                             <button
                               type="button"
@@ -5344,6 +5355,42 @@ export default function AdminDashboardPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {qrProvider && payload && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1628]/45 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                  <QrCode className="size-4 text-[#0E63B0]" />
+                  <span>Booking QR — {qrProvider.businessName}</span>
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Share or print this code. Scanning opens the provider page; booking then requires a
+                  signed-in, verified customer account.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrProvider(null)}
+                aria-label="Close QR code"
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="mt-4">
+              <BookingQrCard
+                path={`/provider/${encodeURIComponent(qrProvider.id)}?src=qr`}
+                title={qrProvider.businessName}
+                subtitle={`${qrProvider.name} · ${qrProvider.category}`}
+                fileName={`reserveme-${qrProvider.id}-booking-qr`}
+                details={[qrProvider.address, qrProvider.phone, qrProvider.email || ''].filter(Boolean)}
+              />
+            </div>
+          </div>
         </div>
       )}
 

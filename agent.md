@@ -95,6 +95,7 @@ components/
   site-header.tsx             Global nav + account menu
   site-footer.tsx, brand-logo.tsx, share-button.tsx
   find-pro-map.tsx            Google Map (@vis.gl/react-google-maps) + pro rail; OSM fallback
+  qr-code.tsx                 QR renderer (authenticator) + BookingQrCard (copy/download link)
   home/home-showcase.tsx      Home hero/search/workspace tabs/outcomes
   dashboard/workspace-shell.tsx  Shared dashboard sidebar + breadcrumb shell
 hooks/use-mobile.ts           `useIsMobile()` via useSyncExternalStore
@@ -260,7 +261,7 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | --- | --- | --- |
 | `/` | Server → client `HomeShowcase` | Hero search, proof strip, featured pros, workspace tabs, outcomes; fetches `/api/professionals` after mount |
 | `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, Google Maps JS API via `@vis.gl/react-google-maps`; falls back to the OpenStreetMap embed when the key is missing or rejected) |
-| `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata |
+| `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
 | `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery, **Security & 2FA** (change password, enable/disable two-step) |
@@ -321,7 +322,24 @@ Per-account security for the signed-in user (any role). `GET` returns
 
 Two-step secrets live in `store.twoFactorSecrets` (server only) so a serialised `UserAccount` can never
 leak them; `UserAccount.twoFactor` only carries `{ enabled, method, enabledAt }`. TOTP is implemented in
-`lib/totp.ts` (SHA-1, 6 digits, 30 s step, ±1 window) with 8 one-time recovery codes.
+`lib/totp.ts` (SHA-1, 6 digits, 30 s step, ±1 window) with 8 one-time recovery codes. Authenticator setup
+renders the secret as a scannable QR (`components/qr-code.tsx`, rendered locally with `qrcode.react` — the
+secret never leaves the browser).
+
+### Booking QR codes
+
+`BookingQrCard` (`components/qr-code.tsx`) renders a provider booking QR, its URL, copy/download actions and
+provider contact lines. The encoded URL is always `/provider/<id>?src=qr`:
+
+| Where | Who | Notes |
+| --- | --- | --- |
+| `/provider/[id]` | Public | "Scan & Book" section with the QR plus a 3-step explainer |
+| `/dashboard` → Profile, GPS & Gallery | Professional | Print-ready QR for counters/receipts |
+| `/admin` → Providers → **QR** | Admin | Per-provider modal with the same card |
+
+Scanning opens the provider page; its Book CTAs resolve server-side from the cookie session to
+`/login?next=…`, `/verify?next=…` or `/book?provider=…`, and `POST /api/bookings` still enforces the
+verified-account rule.
 
 ### Two-step authentication model
 

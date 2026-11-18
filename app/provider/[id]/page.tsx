@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Calendar, Clock, Globe, Images, MapPin, Phone, Star } from 'lucide-react';
+import { cookies } from 'next/headers';
+import { Calendar, Clock, Globe, Images, MapPin, Phone, QrCode, Star } from 'lucide-react';
+import { BookingQrCard } from '@/components/qr-code';
 import { formatDuration, formatMoney } from '@/lib/format';
 import { getStore } from '@/lib/store.server';
+import { isCustomerVerified } from '@/lib/verification.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +83,21 @@ export default async function ProviderProfilePage({
 
   const currency = provider.currency || 'USD';
   const gallery = Array.isArray(provider.galleryImages) ? provider.galleryImages : [];
+
+  // Booking always requires a signed-in account with a verified email + mobile.
+  const cookieStore = await cookies();
+  const uid = cookieStore.get('reserveme_uid')?.value ?? null;
+  const sessionUser = uid ? store.users.find((u) => u.id === uid) ?? null : null;
+  const bookingHrefFor = (serviceId?: string) => {
+    const path = `/book?provider=${encodeURIComponent(provider.id)}${
+      serviceId ? `&service=${encodeURIComponent(serviceId)}` : ''
+    }`;
+    if (!sessionUser) return `/login?next=${encodeURIComponent(path)}`;
+    if (!isCustomerVerified(sessionUser)) return `/verify?next=${encodeURIComponent(path)}`;
+    return path;
+  };
+  const bookingPath = `/book?provider=${encodeURIComponent(provider.id)}`;
+  const bookingHref = bookingHrefFor();
 
   const localBusinessJsonLd = {
     '@context': 'https://schema.org',
@@ -194,7 +212,7 @@ export default async function ProviderProfilePage({
               </Link>
               {provider.bookingEnabled && (
                 <Link
-                  href={`/book?provider=${provider.id}`}
+                  href={bookingHref}
                   className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
                 >
                   <Calendar className="size-3.5" />
@@ -223,6 +241,75 @@ export default async function ProviderProfilePage({
             )}
           </div>
         </div>
+
+        {/* Scan-to-book QR — printed on counters, receipts and marketing material */}
+        <section className="mt-6 grid gap-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:grid-cols-[0.9fr_1.1fr]">
+          <BookingQrCard
+            path={`/provider/${encodeURIComponent(provider.id)}?src=qr`}
+            title={`Book ${provider.businessName} instantly`}
+            subtitle="Scan, sign in, verify once, then reserve."
+            fileName={`reserveme-${provider.id}-booking-qr`}
+            details={[
+              provider.businessName,
+              provider.name,
+              provider.address,
+              provider.phone,
+              provider.website || '',
+            ].filter(Boolean)}
+          />
+          <div className="space-y-4">
+            <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-[#0A1628]">
+              <QrCode className="size-4 text-[#0E63B0]" />
+              <span>Scan &amp; Book</span>
+            </h2>
+            <ol className="space-y-3 text-sm text-slate-600">
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#0E63B0]/10 text-[11px] font-bold text-[#0E63B0]">
+                  1
+                </span>
+                <span>
+                  Scan the QR code with your phone camera. It opens this page with the studio
+                  details.
+                </span>
+              </li>
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#0E63B0]/10 text-[11px] font-bold text-[#0E63B0]">
+                  2
+                </span>
+                <span>
+                  Tap <strong className="font-semibold text-[#0A1628]">Book Appointment</strong> and
+                  sign in if prompted.
+                </span>
+              </li>
+              <li className="flex gap-3">
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-[#0E63B0]/10 text-[11px] font-bold text-[#0E63B0]">
+                  3
+                </span>
+                <span>
+                  Verify your email and mobile once. Verified customers go straight to the booking
+                  page.
+                </span>
+              </li>
+            </ol>
+            {!sessionUser && (
+              <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
+                New here?{' '}
+                <Link href="/signup" className="font-semibold underline">
+                  Create a customer account
+                </Link>{' '}
+                first — it takes under a minute.
+              </p>
+            )}
+            {sessionUser && !isCustomerVerified(sessionUser) && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                Finish verifying your email and mobile to unlock booking.{' '}
+                <Link href={`/verify?next=${encodeURIComponent(bookingPath)}`} className="font-semibold underline">
+                  Verify now
+                </Link>
+              </p>
+            )}
+          </div>
+        </section>
 
         {/* Service Photo Gallery */}
         {gallery.length > 0 && (
@@ -285,7 +372,7 @@ export default async function ProviderProfilePage({
                   </span>
                   {provider.bookingEnabled && (
                     <Link
-                      href={`/book?provider=${provider.id}&service=${srv.id}`}
+                      href={bookingHrefFor(srv.id)}
                       className="inline-flex h-9 items-center rounded-lg bg-[#0A1628] px-3.5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
                     >
                       Book Now

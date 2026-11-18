@@ -14,6 +14,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { TwoFactorMethod, TwoFactorPolicy } from '@/lib/types';
+import { QrCodeImage } from '@/components/qr-code';
 
 interface SecurityStatus {
   policy: TwoFactorPolicy;
@@ -427,10 +428,19 @@ export function AccountSecurity({ bare = false, className = '' }: AccountSecurit
                 ) : (
                   <form onSubmit={handleEnable} className="space-y-3">
                     {setupSecret && (
-                      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                           Add this key to your authenticator app
                         </p>
+                        {method === 'authenticator' && setupOtpAuthUrl && (
+                          <div className="flex flex-col items-center gap-2 rounded-lg border border-slate-200 bg-white p-3">
+                            <QrCodeImage value={setupOtpAuthUrl} />
+                            <p className="text-center text-[11px] text-slate-500">
+                              Scan with Google Authenticator, Microsoft Authenticator, Authy or any
+                              TOTP app.
+                            </p>
+                          </div>
+                        )}
                         <div className="flex items-center gap-2">
                           <code className="flex-1 break-all rounded-md bg-white px-2 py-1.5 font-mono text-xs text-[#0A1628]">
                             {setupSecret}
