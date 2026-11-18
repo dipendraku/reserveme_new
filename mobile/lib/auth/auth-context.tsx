@@ -36,6 +36,8 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** Re-runs the health probe + session restore (used by the boot error screen). */
+  retryConnection: () => Promise<void>;
   updateConnection: (next: { origin: string; apiKey: string }) => Promise<void>;
   resetConnection: () => Promise<void>;
 }
@@ -136,6 +138,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void bootstrap();
   }, [bootstrap]);
 
+  const retryConnection = useCallback(async () => {
+    if (mounted.current) {
+      setStatus('booting');
+      setBootError(null);
+    }
+    await bootstrap();
+  }, [bootstrap]);
+
   const signIn = useCallback<AuthContextValue['signIn']>(
     async (email, password) => {
       try {
@@ -230,6 +240,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
       refresh,
+      retryConnection,
       updateConnection,
       resetConnection,
     }),
@@ -242,6 +253,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signIn,
       signOut,
       refresh,
+      retryConnection,
       updateConnection,
       resetConnection,
     ]

@@ -543,7 +543,8 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 - **Session**: `lib/auth/auth-context.tsx` probes `/health`, restores the token (`expo-secure-store`, `localStorage` on web), and refreshes `/me`. Sign-in returns the role so the app lands on the right home tab.
 - **Branding**: same navy/blue/teal palette and logo mark as the website; `components/brand-splash.tsx` (navy launch screen) and `components/brand-loader.tsx` (logo card + pulsing halo + "Loading…" pill) mirror the web `LoadingOverlay`.
 - **Config**: `EXPO_PUBLIC_API_ORIGIN` + `EXPO_PUBLIC_MOBILE_API_KEY`, overridable at runtime in-app. Android emulator uses `10.0.2.2`; physical devices need the LAN address.
-- **Docs**: `mobile/README.md` (setup) and `mobile api Guide.md` (endpoint reference).
+- **Gotchas (Expo Go)**: `EXPO_PUBLIC_*` is baked in at Metro start — restart with `--clear` after editing `mobile/.env`. A physical device cannot use `localhost`, and Windows Firewall blocks inbound Node ports until a rule is added (TCP 3000 + 8081). API keys are **per deployment** and rotate on every generate, so a key from one instance returns `401` on another. The boot error screen shows the exact origin/endpoint/key prefix it tried.
+- **Docs**: `mobile/README.md` (setup + troubleshooting) and `mobile api Guide.md` (endpoint reference).
 
 ## 11. UI and design conventions
 

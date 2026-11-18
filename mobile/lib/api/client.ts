@@ -123,7 +123,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       signal,
     });
   } catch {
-    throw new ApiError(0, { error: 'Cannot reach the ReserveMe server.' }, 'network');
+    throw new ApiError(
+      0,
+      {
+        error: `Cannot reach ${credentials.origin}. Check the API origin under "API connection settings" and make sure the server is running on a network your device can reach.`,
+      },
+      'network'
+    );
   }
 
   const text = await response.text();

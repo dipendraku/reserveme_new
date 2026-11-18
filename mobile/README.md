@@ -97,7 +97,41 @@ Rules that keep the app consistent with the API:
 - A customer can only book when both email and mobile are verified (enforced by the API).
 - `mapEnabled: false` hides map affordances but keeps search, filters and lists working.
 
-## 5. Regenerating brand assets
+## 5. Troubleshooting
+
+### "Server unreachable" in Expo Go
+
+The app names the exact origin it tried. Check those three things in order:
+
+1. **Wrong origin.** On a physical device `localhost` points at the phone itself. Use the
+   computer's Wi-Fi IPv4 address (`ipconfig`) in `.env`, e.g.
+   `EXPO_PUBLIC_API_ORIGIN=http://192.168.1.20:3000`, or set it in the app under
+   **API connection settings**.
+2. **Firewall.** Windows blocks inbound connections to Node by default. In an *elevated*
+   PowerShell:
+   ```powershell
+   New-NetFirewallRule -DisplayName "ReserveMe dev (3000, 8081)" -Direction Inbound `
+     -Protocol TCP -LocalPort 3000,8081 -Action Allow -Profile Private,Domain
+   ```
+3. **Stale bundle.** `EXPO_PUBLIC_*` values are baked in when Metro starts — restart with a
+   clean cache after editing `.env`: `npx expo start --clear`.
+
+Quick server-side check from the phone's browser: open
+`http://<LAN-IP>:3000/api/mobile/v1/health` — `503` means the server is reachable but mobile
+access is disabled; `401` means the request arrived and the key is wrong.
+
+### "API key not accepted"
+
+Keys are **per deployment** and a new key invalidates the previous one. Generate the key on
+the instance you are pointing at (Admin → Settings → Mobile App) and paste it into the app's
+connection settings. `503` means mobile access is switched off for that deployment.
+
+### "Mobile access is switched off"
+
+An administrator disabled mobile access (or revoked the key). Re-enable it in the admin
+console; the app retries with **Try again**.
+
+## 6. Regenerating brand assets
 
 ```bash
 python scripts/generate-brand-assets.py

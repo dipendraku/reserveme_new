@@ -9,6 +9,15 @@ import { useAuth } from '@/lib/auth/auth-context';
 import { DEFAULT_API_KEY, DEFAULT_API_ORIGIN, MOBILE_API_PREFIX } from '@/lib/config';
 import { colors, radius, spacing, typography } from '@/lib/theme';
 
+/** Returns to the previous screen, or the boot gate when opened from a deep link. */
+function leaveScreen() {
+  if (router.canGoBack()) {
+    router.back();
+    return;
+  }
+  router.replace('/');
+}
+
 /**
  * Runtime connection editor — lets a build point at any ReserveMe deployment and
  * paste the key generated in Admin → Settings → Mobile App.
@@ -33,7 +42,7 @@ export default function ConnectionScreen() {
     setError(null);
     await updateConnection({ origin, apiKey });
     setBusy(false);
-    router.back();
+    leaveScreen();
   };
 
   return (
@@ -84,7 +93,7 @@ export default function ConnectionScreen() {
             icon="trash-2"
             onPress={() => {
               void resetConnection();
-              router.back();
+              leaveScreen();
             }}
           />
         </View>
