@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authorizeMobileRequest } from '@/lib/mobile-auth.server';
-import { computeAvailableSlots, getStore } from '@/lib/store.server';
+import { computeAvailableSlots, getStore, resolveCountryPricing } from '@/lib/store.server';
 
 /** Provider detail + reviews + bookable slots for a given date. */
 export async function GET(
@@ -16,6 +16,8 @@ export async function GET(
   if (!provider) {
     return NextResponse.json({ error: 'Provider not found.' }, { status: 404 });
   }
+
+  const marketPricing = resolveCountryPricing(provider.country);
 
   const { searchParams } = new URL(request.url);
   const date =
@@ -39,20 +41,34 @@ export async function GET(
       createdAt: review.createdAt,
     }));
 
+  const queueCount = store.bookings.filter(
+    (booking) =>
+      booking.providerId === provider.id &&
+      (booking.status === 'pending' ||
+        booking.status === 'confirmed' ||
+        booking.status === 'checked_in')
+  ).length;
+
   return NextResponse.json(
     {
       provider: {
         ...provider,
         videos: provider.videos ?? [],
         services,
+        queueCount,
       },
       selectedServiceId: service?.id ?? null,
       date,
       availableSlots: service ? computeAvailableSlots(provider, date, service.durationMin) : [],
+      // Mirrors createBookingForCustomer so the app's estimate equals the charge.
       pricing: {
-        currency: provider.currency || store.settings.defaultCurrency,
-        taxPercent: store.settings.taxPercent,
-        platformFeeCents: provider.platformFeeCents,
+        currency:
+          provider.currency || marketPricing.currency || store.settings.defaultCurrency,
+        taxPercent: marketPricing.taxPercent,
+        platformFeeCents:
+          typeof provider.platformFeeCents === 'number'
+            ? provider.platformFeeCents
+            : marketPricing.platformFeeCents,
       },
       reviews,
       mapEnabled: store.settings.mapEnabled !== false,

@@ -1,0 +1,107 @@
+# ReserveMe Mobile
+
+The ReserveMe mobile app — one Expo (React Native + TypeScript) binary that serves all
+three roles in the marketplace: **customers**, **professionals** and **admins**.
+
+It is built against the key-protected API documented in
+[`../mobile api Guide.md`](../mobile%20api%20Guide.md) and follows the product brief in
+[`../mobile app prompt.md`](../mobile%20app%20prompt.md).
+
+## What is inside
+
+| Area | Screen | Notes |
+| --- | --- | --- |
+| Boot | `app/index.tsx` | Health probe → session restore → role-based home |
+| Auth | `app/(auth)/sign-in.tsx`, `verify.tsx` | Email + password sign-in, verification gate |
+| Customer | `app/(tabs)/discover.tsx`, `bookings.tsx` | Search/filters, live queue counts, cancel |
+| Provider | `app/provider/[id].tsx` | Services, dates, slots, gallery, videos, reviews |
+| Booking | `app/book.tsx` | Payment method, price breakdown, confirmation |
+| Professional | `app/(tabs)/workspace.tsx` | Studio cockpit (rating, queue, availability, reviews) |
+| Admin | `app/(tabs)/overview.tsx` | Marketplace KPIs and deep links to the web console |
+| Sharing | `app/(tabs)/share.tsx` | Shareable studio card + booking link |
+| Settings | `app/connection.tsx`, `(tabs)/profile.tsx` | API origin/key, verification, wallet, sign out |
+
+Branding mirrors the website: navy `#0A1628`, blue `#0E63B0`, teal `#0D9488`, the same
+logo mark and slate canvas. The launch screen and the in-app loader reuse the web
+`LoadingOverlay` design (logo card + pulsing halo + "Loading…" pill).
+
+## 1. Connect the app to your ReserveMe instance
+
+1. In the web app, sign in as an administrator.
+2. Go to **Settings → Mobile App**, enable access and **Generate API key**.
+3. Copy the API base URL and the key.
+
+Then either bake them into the build:
+
+```bash
+cp .env.example .env
+# EXPO_PUBLIC_API_ORIGIN=https://app.reserveme.org
+# EXPO_PUBLIC_MOBILE_API_KEY=mob_...
+```
+
+or set them at runtime from the sign-in screen → **API connection settings** (handy for
+device testing and switching between staging and production).
+
+> Dev servers: the Android emulator reaches the host at `http://10.0.2.2:3000`; a physical
+> device needs your machine's LAN address (for example `http://192.168.1.20:3000`).
+
+## 2. Run it
+
+```bash
+npm install
+npm start          # Expo dev server (scan the QR with Expo Go)
+npm run android    # Android emulator/device
+npm run ios        # iOS simulator (macOS)
+npm run web        # browser preview
+```
+
+Verification and bundle checks:
+
+```bash
+npm run typecheck  # tsc --noEmit
+npm run export     # production Android bundle (dist/)
+```
+
+## 3. Demo accounts
+
+Password for every seeded account: `Reserve123!`
+
+| Role | Email |
+| --- | --- |
+| Customer | `maya@example.com` |
+| Professional | `elena@ateliervance.com` |
+| Admin | `admin@reserveme.org` (password set in the web admin console) |
+
+## 4. Architecture
+
+```
+app/                 expo-router screens (file-based routing)
+components/          Brand logo/splash/loader, cards, form primitives, tab chrome
+lib/
+  api/client.ts      Typed fetch wrapper: x-api-key + bearer token, error kinds
+  api/hooks.ts       TanStack Query hooks (providers, provider, bookings, mutations)
+  api/types.ts       Response shapes mirrored from the mobile API
+  auth/              Session context (boot → sign-in → refresh → sign-out)
+  storage/           SecureStore on device, localStorage fallback on web
+  theme.ts           Design tokens shared with the web palette
+  format.ts          Money/date/time/duration formatters
+assets/images/       App icon, adaptive icon, splash mark, logo (from the website)
+scripts/             Brand asset generator (Pillow)
+```
+
+Rules that keep the app consistent with the API:
+
+- Every request sends `x-api-key`; signed-in requests add `Authorization: Bearer <token>`.
+- `401` → clear the session and return to sign-in; `403 verificationRequired` → the verify
+  screen; `409` → refresh slots; `402` → wallet too low; `503` → maintenance screen.
+- A customer can only book when both email and mobile are verified (enforced by the API).
+- `mapEnabled: false` hides map affordances but keeps search, filters and lists working.
+
+## 5. Regenerating brand assets
+
+```bash
+python scripts/generate-brand-assets.py
+```
+
+Reads `../public/assets/aistudio/logo_f7b24cd0.png` and rewrites the icon, adaptive icon,
+splash mark, favicon and in-app logo.

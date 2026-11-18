@@ -125,9 +125,16 @@ lib/
   api-client.ts               fastFetch cache, prefetchUrl, invalidateCache, mutateApi
   format.ts                   formatMoney / formatDuration / formatDateLabel / formatTime12h
   utils.ts                    cn()
+middleware.ts                 CORS for /api/mobile/* (preflight + allow-origin)
+mobile/                       Expo (React Native + TS) app — see `mobile/README.md`
+  app/                        expo-router screens: index, (auth), (tabs), provider/[id], book, connection
+  components/                 BrandLogo/Splash/Loader, ProviderCard, BookingCard, UI primitives
+  lib/api/                    Typed client (x-api-key + bearer), TanStack Query hooks, API types
+  lib/auth/                   Session context (boot → sign-in → refresh → sign-out)
+  lib/storage/                SecureStore on device, localStorage fallback on web
+  scripts/generate-brand-assets.py  Pillow generator for icon/splash/logo assets
 supabase/
-  schema.sql                  Table definitions + RLS policies (text ids)
-  migrations/20261113_seed_demo_data.sql  Alternative schema + demo seed (uuid profiles — see §15)
+  schema.sql                  Table definitions + RLS policies (text ids)  migrations/20261113_seed_demo_data.sql  Alternative schema + demo seed (uuid profiles — see §15)
   functions/send-email/index.ts           Deno Edge Function using nodemailer/SMTP
 public/  assets/aistudio/logo_*.png, images/*.jpg
 src/assets/images/            Original AI-Studio image sources (not served directly)
@@ -524,6 +531,19 @@ A separate, key-protected API surface so a native app can talk to this deploymen
 - **Booking parity**: mobile `POST /bookings` and the web `POST /api/bookings` both call `createBookingForCustomer()` in `lib/bookings.server.ts`, so validation, wallet debit, queueing and email/WhatsApp/SMS notifications stay identical. Mobile creation still enforces the email + mobile verification gate.
 - **Usage counters**: in-memory per-process counters (`globalThis`) shown in the admin panel — total requests, last request time, last route. They reset on server restart.
 - **UI**: admin → Settings → **Mobile App** tab: on/off toggle, API base URL + copy, key reveal/copy, generate/rotate/revoke, usage stats and endpoint list.
+- **CORS**: `middleware.ts` answers `OPTIONS` preflights and adds `Access-Control-Allow-Origin: *` (plus the `x-api-key`/`x-user-token`/`Authorization` headers) for `/api/mobile/*`. Key auth never uses cookies, so any origin may call the API — this is what makes the Expo web preview and API consoles work.
+- **Contract details worth remembering**: provider detail returns `queueCount` and a `pricing` block resolved through `resolveCountryPricing(provider.country)` so the app's estimate equals the amount `createBookingForCustomer` charges.
+
+### Mobile app (`mobile/`)
+
+An Expo (React Native + TypeScript, expo-router) app that serves all three roles from one binary. It is excluded from the Next.js build (`tsconfig.json` + `eslint.config.mjs` ignore `mobile/`).
+
+- **Screens**: boot gate → sign-in → verification gate → role-based tabs (customer: Discover/Bookings; professional: + Cockpit/Share; admin: + Overview). Provider detail, booking checkout and the API connection editor live outside the tabs.
+- **Data**: `lib/api/client.ts` injects `x-api-key` and the bearer token, maps statuses to typed error kinds; `lib/api/hooks.ts` wraps TanStack Query. `401` signs out, `403 verificationRequired` routes to verification, `409` refreshes slots.
+- **Session**: `lib/auth/auth-context.tsx` probes `/health`, restores the token (`expo-secure-store`, `localStorage` on web), and refreshes `/me`. Sign-in returns the role so the app lands on the right home tab.
+- **Branding**: same navy/blue/teal palette and logo mark as the website; `components/brand-splash.tsx` (navy launch screen) and `components/brand-loader.tsx` (logo card + pulsing halo + "Loading…" pill) mirror the web `LoadingOverlay`.
+- **Config**: `EXPO_PUBLIC_API_ORIGIN` + `EXPO_PUBLIC_MOBILE_API_KEY`, overridable at runtime in-app. Android emulator uses `10.0.2.2`; physical devices need the LAN address.
+- **Docs**: `mobile/README.md` (setup) and `mobile api Guide.md` (endpoint reference).
 
 ## 11. UI and design conventions
 

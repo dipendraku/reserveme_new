@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "ReserveMe",
+    "slug": "reserveme",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "reserveme",
+    "icon": "./assets/images/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F8FAFC",
+    "primaryColor": "#0A1628",
+    "newArchEnabled": true,
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 208,
+          "resizeMode": "contain",
+          "backgroundColor": "#0A1628"
+        }
+      ],
+      "expo-image",
+      "expo-web-browser"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.reserveme.app"
+    },
+    "android": {
+      "package": "org.reserveme.app",
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#0A1628"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/images/favicon.png"
+    }
+  }
+}
