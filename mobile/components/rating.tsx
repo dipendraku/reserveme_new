@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { assetUrl } from '@/lib/api/client';
 import { initialsOf } from '@/lib/format';
-import { colors, radius, typography } from '@/lib/theme';
+import { colors, typography } from '@/lib/theme';
 
 export function Avatar({
   name,
@@ -79,5 +79,4 @@ const styles = StyleSheet.create({
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   ratingValue: { ...typography.micro, color: colors.navy, marginLeft: 4 },
   ratingCount: { ...typography.micro, color: colors.faint, fontWeight: '500' },
-  pill: { borderRadius: radius.pill },
 });

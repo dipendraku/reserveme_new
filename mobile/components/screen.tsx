@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
-  RefreshControl,
   ScrollView,
   type RefreshControlProps,
   StyleSheet,
@@ -63,21 +62,6 @@ export function Screen({
         body
       )}
     </SafeAreaView>
-  );
-}
-
-export function buildRefreshControl(
-  refreshing: boolean,
-  onRefresh: () => void
-): React.ReactElement<RefreshControlProps> {
-  return (
-    <RefreshControl
-      refreshing={refreshing}
-      onRefresh={onRefresh}
-      tintColor={colors.blue}
-      colors={[colors.blue]}
-      progressBackgroundColor={colors.card}
-    />
   );
 }
 
