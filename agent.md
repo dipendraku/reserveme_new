@@ -72,7 +72,7 @@ app/                          Next.js App Router
   blog/[slug]/page.tsx        Blog article (server)
   industries/page.tsx         Industry index (static list)
   industries/[slug]/page.tsx  Industry landing + featured pros (server)
-  find-pro/page.tsx           Search + OpenStreetMap split view (client)
+  find-pro/page.tsx           Search + Google Maps split view (client)
   provider/[id]/page.tsx      Public provider profile (server + LocalBusiness JSON-LD)
   book/page.tsx               Booking checkout (client)
   customer/page.tsx           Customer dashboard (client, ~1.2k lines)
@@ -94,7 +94,7 @@ components/
   app-providers.tsx           Client session context (`useAppSession`)
   site-header.tsx             Global nav + account menu
   site-footer.tsx, brand-logo.tsx, share-button.tsx
-  find-pro-map.tsx            OpenStreetMap iframe + pro rail
+  find-pro-map.tsx            Google Map (@vis.gl/react-google-maps) + pro rail; OSM fallback
   home/home-showcase.tsx      Home hero/search/workspace tabs/outcomes
   dashboard/workspace-shell.tsx  Shared dashboard sidebar + breadcrumb shell
 hooks/use-mobile.ts           `useIsMobile()` via useSyncExternalStore
@@ -259,7 +259,7 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | Route | Type | Notes |
 | --- | --- | --- |
 | `/` | Server → client `HomeShowcase` | Hero search, proof strip, featured pros, workspace tabs, outcomes; fetches `/api/professionals` after mount |
-| `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, OpenStreetMap iframe) |
+| `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, Google Maps JS API via `@vis.gl/react-google-maps`; falls back to the OpenStreetMap embed when the key is missing or rejected) |
 | `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
@@ -493,6 +493,8 @@ Commission is a first-class platform revenue stream, independent of Supabase.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase clients (also `SUPABASE_URL` fallback server-side) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon auth |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase admin client (DB mirror, auth admin) |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Maps JavaScript API key for the `/find-pro` map. The project must have **billing enabled**; `GET /api/maps/status` probes the key and the UI falls back to OpenStreetMap when it is rejected |
+| `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID` | Optional cloud map style id (`AdvancedMarker` falls back to `DEMO_MAP_ID`) |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Only used by the legacy `google_login` ID-token path (must match the Google OAuth client configured in Supabase); the "Continue with Google" button itself needs only the Supabase URL + anon key plus the Google provider enabled in Supabase |
 | `CRON_SECRET` | Guards `GET/POST /api/cron/commission-reminders` (`Authorization: Bearer <secret>`); the daily commission-reminder job is skipped when unset |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | Fallback application-level SMTP (used when custom SMTP is not enabled in the Admin Console) |
@@ -536,6 +538,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 16. **Google sign-in needs Supabase configuration.** Enable the Google provider in Supabase → Authentication → Providers (client ID + secret) and add `<origin>/auth/callback` to Authentication → URL Configuration → Redirect URLs. The button renders whenever the Supabase URL + anon key are set; a disabled provider or unlisted redirect URL surfaces a configuration error in the UI. The legacy `google_login` ID-token path additionally needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
 17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
 18. **Verification is required to book.** Customers must verify both email and mobile (`/verify`). Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified.
+19. **Google Maps needs billing.** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` must belong to a Cloud project with the Maps JavaScript API enabled **and billing turned on**. Without billing, Google renders a grey "This page can't load Google Maps correctly" overlay and no markers. `/api/maps/status` probes the key (cached 10 min) so `components/find-pro-map.tsx` automatically shows the OpenStreetMap embed plus a notice instead of a broken map.
 
 ## 16. Validation checklist
 

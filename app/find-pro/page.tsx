@@ -522,7 +522,7 @@ function FindProContent() {
             )}
           </div>
 
-          {/* OpenStreetMap viewport */}
+          {/* Google Maps viewport */}
           {viewMode === 'split' && (
             <div className="relative h-[540px] lg:h-[620px]">
               <FindProMap
