@@ -1256,6 +1256,12 @@ function createSeedStore(): ReserveStore {
     },
     localAddresses: DEFAULT_LOCAL_ADDRESSES,
     mapEnabled: true,
+    mobile: {
+      enabled: false,
+      apiKey: '',
+      keyCreatedAt: null,
+      keyLabel: 'Mobile app',
+    },
     servedCountries: DEFAULT_SERVED_COUNTRIES.map((country) => ({ ...country })),
     units: {
       distanceUnit: 'km',
@@ -1624,6 +1630,10 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
         ...seed.settings.sms,
         ...(parsed.settings?.sms ?? {}),
       },
+      mobile: {
+        ...seed.settings.mobile,
+        ...(parsed.settings?.mobile ?? {}),
+      },
       servedCountries,
       units: {
         ...seed.settings.units,
@@ -1732,6 +1742,7 @@ export function getStore(): ReserveStore {
     !globalForStore.__reserveStore.settings.units ||
     !globalForStore.__reserveStore.settings.smtp ||
     !globalForStore.__reserveStore.settings.sms ||
+    !globalForStore.__reserveStore.settings.mobile ||
     !globalForStore.__reserveStore.settings.twoFactorPolicy ||
     !globalForStore.__reserveStore.twoFactorSecrets ||
     !Array.isArray(globalForStore.__reserveStore.commissionConfigs) ||

@@ -31,6 +31,7 @@ import {
   Plus,
   QrCode,
   Receipt,
+  RefreshCw,
   Search,
   Send,
   Server,
@@ -38,6 +39,7 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Tags,
   Trash2,
   UserPlus,
@@ -113,6 +115,12 @@ interface AdminPayload {
   settings: PlatformSettings;
   smtpStatus: SmtpPublicConfig;
   smsStatus: SmsPublicConfig;
+  mobileStatus: {
+    enabled: boolean;
+    keyConfigured: boolean;
+    keyCreatedAt: string | null;
+    keyLabel: string;
+  };
   services: AdminServiceSummary[];
   subscriptionPlans: SubscriptionPlan[];
   providerSubscriptions: ProviderSubscription[];
@@ -227,6 +235,18 @@ export default function AdminDashboardPage() {
   const [smsTestTo, setSmsTestTo] = useState('');
   const [smsTesting, setSmsTesting] = useState(false);
 
+  // Mobile app access
+  const [mobileConfig, setMobileConfig] = useState<{
+    enabled: boolean;
+    apiBaseUrl: string;
+    apiKey: string;
+    keyCreatedAt: string | null;
+    usage: { requests: number; lastUsedAt: string | null; lastEndpoint: string | null };
+  } | null>(null);
+  const [mobileBusy, setMobileBusy] = useState(false);
+  const [mobileError, setMobileError] = useState<string | null>(null);
+  const [mobileCopied, setMobileCopied] = useState<'key' | 'url' | null>(null);
+
   // Marketing broadcast drafts
   const [marketingSubject, setMarketingSubject] = useState('');
   const [marketingMessage, setMarketingMessage] = useState('');
@@ -276,7 +296,7 @@ export default function AdminDashboardPage() {
 
   // Settings sub-tabs & served-country drafts
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms' | 'map'
+    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms' | 'map' | 'mobile'
   >('fees');
   const [newCountryCode, setNewCountryCode] = useState('');
   const [newCountryName, setNewCountryName] = useState('');
@@ -548,6 +568,67 @@ export default function AdminDashboardPage() {
       if (result?.message) showNotice(result.message);
     } finally {
       setSmsTesting(false);
+    }
+  };
+
+  const loadMobileConfig = async () => {
+    setMobileError(null);
+    try {
+      const res = await fetch('/api/mobile/config', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMobileError(
+          data.error ||
+            'Only a signed-in administrator can view the mobile API key. Sign in with the admin account to manage mobile access.'
+        );
+        return;
+      }
+      setMobileConfig(data);
+    } catch {
+      setMobileError('Unable to load the mobile app access settings.');
+    }
+  };
+
+  const runMobileAction = async (
+    action: 'enable' | 'disable' | 'generate' | 'revoke' | 'update',
+    successFallback: string
+  ) => {
+    setMobileBusy(true);
+    setMobileError(null);
+    try {
+      const res = await fetch('/api/mobile/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMobileError(data.error || 'The action could not be completed.');
+        return;
+      }
+      setMobileConfig({
+        enabled: data.enabled,
+        apiBaseUrl: data.apiBaseUrl,
+        apiKey: data.apiKey ?? '',
+        keyCreatedAt: data.keyCreatedAt ?? null,
+        usage: data.usage ?? { requests: 0, lastUsedAt: null, lastEndpoint: null },
+      });
+      showNotice(data.message || successFallback);
+      await loadData(true);
+    } catch {
+      setMobileError('The action could not be completed.');
+    } finally {
+      setMobileBusy(false);
+    }
+  };
+
+  const copyMobileValue = async (value: string, kind: 'key' | 'url') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMobileCopied(kind);
+      setTimeout(() => setMobileCopied(null), 2000);
+    } catch {
+      setMobileCopied(null);
     }
   };
 
@@ -3964,6 +4045,7 @@ export default function AdminDashboardPage() {
                   { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
                   { id: 'sms' as const, label: 'SMS & OTP', icon: MessageCircle },
                   { id: 'map' as const, label: 'Map Setup', icon: MapPin },
+                  { id: 'mobile' as const, label: 'Mobile App', icon: Smartphone },
                 ].map((sub) => {
                   const Icon = sub.icon;
                   const active = settingsSubTab === sub.id;
@@ -3971,7 +4053,10 @@ export default function AdminDashboardPage() {
                     <button
                       key={sub.id}
                       type="button"
-                      onClick={() => setSettingsSubTab(sub.id)}
+                      onClick={() => {
+                        setSettingsSubTab(sub.id);
+                        if (sub.id === 'mobile') void loadMobileConfig();
+                      }}
                       className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
                         active ? 'bg-[#0E63B0] text-white' : 'text-slate-600 hover:bg-slate-100'
                       }`}
@@ -4670,6 +4755,197 @@ export default function AdminDashboardPage() {
                     </table>
                   </div>
                 </section>
+              )}
+
+              {settingsSubTab === 'mobile' && (
+                <div className="max-w-4xl space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                          <Smartphone className="size-4 text-[#0E63B0]" />
+                          <span>Mobile App API Access</span>
+                        </h2>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          Enable a dedicated, key-protected REST API for the ReserveMe mobile app at{' '}
+                          <code className="rounded bg-slate-100 px-1">/api/mobile/v1</code>. Requests
+                          must send the generated key in the <code className="rounded bg-slate-100 px-1">x-api-key</code>{' '}
+                          header; signed-in calls also send the user token as{' '}
+                          <code className="rounded bg-slate-100 px-1">Authorization: Bearer &lt;token&gt;</code>.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          payload.mobileStatus?.enabled
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {payload.mobileStatus?.enabled ? 'Mobile access on' : 'Mobile access off'}
+                      </span>
+                    </div>
+
+                    {mobileError && (
+                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        {mobileError}
+                      </p>
+                    )}
+
+                    <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(mobileConfig?.enabled ?? payload.mobileStatus?.enabled)}
+                        disabled={mobileBusy}
+                        onChange={(e) =>
+                          void runMobileAction(
+                            e.target.checked ? 'enable' : 'disable',
+                            e.target.checked ? 'Mobile access enabled.' : 'Mobile access disabled.'
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#0A1628]">
+                          Allow the mobile app to communicate with this application
+                        </strong>
+                        <span className="mt-0.5 block text-slate-500">
+                          When off, every <code className="rounded bg-slate-100 px-1">/api/mobile/v1</code>{' '}
+                          request is rejected with 503. Web sessions are unaffected.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">API base URL</label>
+                        <div className="mt-1 flex gap-2">
+                          <input
+                            readOnly
+                            value={mobileConfig?.apiBaseUrl ?? '/api/mobile/v1'}
+                            className="h-10 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyMobileValue(
+                                mobileConfig?.apiBaseUrl ?? '',
+                                'url'
+                              )
+                            }
+                            disabled={!mobileConfig}
+                            className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            <Copy className="size-3.5" />
+                            {mobileCopied === 'url' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          API authentication key
+                        </label>
+                        <div className="mt-1 flex gap-2">
+                          <input
+                            readOnly
+                            value={
+                              mobileConfig?.apiKey ||
+                              (payload.mobileStatus?.keyConfigured
+                                ? '•••••••••••••••• (open this tab as an admin to reveal)'
+                                : 'No key generated yet')
+                            }
+                            className="h-10 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-xs text-slate-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void copyMobileValue(mobileConfig?.apiKey ?? '', 'key')}
+                            disabled={!mobileConfig?.apiKey}
+                            className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            <Copy className="size-3.5" />
+                            {mobileCopied === 'key' ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {mobileConfig?.keyCreatedAt
+                            ? `Generated ${new Date(mobileConfig.keyCreatedAt).toLocaleString()}`
+                            : 'Generate a key to allow the mobile app to authenticate.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void runMobileAction('generate', 'New mobile API key generated.')}
+                        disabled={mobileBusy}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0] disabled:opacity-60"
+                      >
+                        <KeyRound className="size-3.5" />
+                        <span>
+                          {payload.mobileStatus?.keyConfigured ? 'Rotate key' : 'Generate API key'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void runMobileAction('revoke', 'Mobile API key revoked.')}
+                        disabled={mobileBusy || !payload.mobileStatus?.keyConfigured}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 px-4 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        <X className="size-3.5" />
+                        <span>Revoke key</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadMobileConfig()}
+                        disabled={mobileBusy}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <RefreshCw className="size-3.5" />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-3">
+                      <div>
+                        <p className="text-slate-400">Requests (this server)</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">
+                          {mobileConfig?.usage.requests ?? 0}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">Last request</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">
+                          {mobileConfig?.usage.lastUsedAt
+                            ? new Date(mobileConfig.usage.lastUsedAt).toLocaleString()
+                            : '—'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">Last endpoint</p>
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-[#0A1628]">
+                          {mobileConfig?.usage.lastEndpoint ?? '—'}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-6">
+                    <h3 className="text-sm font-semibold text-[#0A1628]">Available endpoints</h3>
+                    <ul className="mt-3 space-y-1.5 font-mono text-[11px] text-slate-600">
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/health — connectivity probe</li>
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/providers — search, filters, services</li>
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/providers/&lt;id&gt; — detail, reviews, slots</li>
+                      <li><span className="text-amber-700">POST</span> /api/mobile/v1/auth/login — issue user token</li>
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/me — profile + verification</li>
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/bookings — my bookings</li>
+                      <li><span className="text-amber-700">POST</span> /api/mobile/v1/bookings — create booking</li>
+                      <li><span className="text-sky-700">PATCH</span> /api/mobile/v1/bookings — cancel booking</li>
+                    </ul>
+                    <p className="mt-3 text-[11px] text-slate-500">
+                      Full request/response reference: <code className="rounded bg-slate-100 px-1">mobile api Guide.md</code>.
+                    </p>
+                  </section>
+                </div>
               )}
 
               {settingsSubTab === 'map' && (

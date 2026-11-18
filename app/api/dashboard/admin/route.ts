@@ -52,6 +52,7 @@ function getPublicSettings() {
     ...store.settings,
     smtp: { ...store.settings.smtp, password: '' },
     sms: { ...store.settings.sms, authToken: '' },
+    mobile: { ...store.settings.mobile, apiKey: '' },
   };
 }
 
@@ -144,6 +145,12 @@ export async function GET() {
       settings: getPublicSettings(),
       smtpStatus: getSmtpPublicConfig(),
       smsStatus: getSmsPublicConfig(),
+      mobileStatus: {
+        enabled: Boolean(store.settings.mobile?.enabled),
+        keyConfigured: Boolean(store.settings.mobile?.apiKey),
+        keyCreatedAt: store.settings.mobile?.keyCreatedAt ?? null,
+        keyLabel: store.settings.mobile?.keyLabel ?? 'Mobile app',
+      },
       services: buildServicesSummary(),
       subscriptionPlans: store.subscriptionPlans,
       providerSubscriptions: store.providerSubscriptions,

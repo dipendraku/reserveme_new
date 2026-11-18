@@ -314,6 +314,26 @@ export interface SmsPublicConfig {
   tokenSource: 'custom' | 'environment' | 'none';
 }
 
+/**
+ * Mobile app access: a platform API key that authorises the native app to call
+ * `/api/mobile/v1/*`. The key is never exposed by public endpoints.
+ */
+export interface MobileAppSettings {
+  enabled: boolean;
+  apiKey: string;
+  keyCreatedAt: string | null;
+  keyLabel: string;
+}
+
+/** Browser-safe view of the mobile access settings (key masked). */
+export interface MobileAppStatus {
+  enabled: boolean;
+  keyConfigured: boolean;
+  keyCreatedAt: string | null;
+  keyLabel: string;
+  apiBaseUrl: string;
+}
+
 export type DistanceUnit = 'km' | 'mi';
 export type TimeFormat = '12h' | '24h';
 export type CurrencyDisplay = 'symbol' | 'code';
@@ -364,6 +384,8 @@ export interface PlatformSettings {
   localAddresses: LocalAddressEntry[];
   /** Admin master switch for the specialists map. Search/filters keep working when off. */
   mapEnabled: boolean;
+  /** Native mobile app API access (key protected `/api/mobile/v1`). */
+  mobile: MobileAppSettings;
   smtp: SmtpSettings;
   sms: SmsSettings;
   /** Markets this instance serves. Registration is restricted to enabled entries. */

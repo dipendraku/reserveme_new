@@ -90,6 +90,13 @@ app/                          Next.js App Router
     dashboard/admin/route.ts         Admin payload + admin actions
     dashboard/customer/route.ts      Customer payload + customer actions
     dashboard/professional/route.ts  Professional payload + pro actions
+    mobile/config/route.ts           Admin-only mobile API settings + key management
+    mobile/v1/health/route.ts        Mobile API health/version probe
+    mobile/v1/providers/route.ts     Mobile provider search (filters + paging)
+    mobile/v1/providers/[id]/route.ts  Mobile provider detail + slots + reviews
+    mobile/v1/auth/login/route.ts    Mobile credential login → user token
+    mobile/v1/me/route.ts            Current mobile user profile
+    mobile/v1/bookings/route.ts      Mobile booking list/create/cancel
 components/
   app-providers.tsx           Client session context (`useAppSession`)
   site-header.tsx             Global nav + account menu
@@ -113,6 +120,8 @@ lib/
   login-challenge-store.ts    Hands a 2FA challenge from /auth/callback to /login
   sms.server.ts               Aakash SMS v4 transport (OTP + notifications)
   verification.server.ts      Email/mobile OTP codes, cooldowns and verified flags
+  mobile-auth.server.ts       Mobile API key + HMAC user tokens + usage counters
+  bookings.server.ts          Shared createBookingForCustomer (web + mobile)
   api-client.ts               fastFetch cache, prefetchUrl, invalidateCache, mutateApi
   format.ts                   formatMoney / formatDuration / formatDateLabel / formatTime12h
   utils.ts                    cn()
@@ -501,6 +510,21 @@ Commission is a first-class platform revenue stream, independent of Supabase.
 - **Actions**: provider declares a payment (`request_commission_payment`), admin confirms (`mark_commission_settled` / `settle_all_provider_commission`). A daily cron (`GET/POST /api/cron/commission-reminders`, guarded by `CRON_SECRET`) emails outstanding balances via `sendCommissionReminders()` in `lib/notifications.server.ts`.
 - **UI**: admin `Commissions` tab (plan setup per provider, totals) and `Settlements` tab (filterable ledger, CSV/PDF export, bulk settle); provider `/dashboard` → `Wallet`-icon `Commissions` tab (due/pending/settled cards, plan card, select-and-declare payment, history + CSV).
 
+### Mobile app API (`/api/mobile/v1/*`)
+
+A separate, key-protected API surface so a native app can talk to this deployment. Full client-facing documentation lives in [`mobile api Guide.md`](mobile%20api%20Guide.md); the AI build prompt for the app itself is [`mobile app prompt.md`](mobile%20app%20prompt.md).
+
+- **Settings**: `settings.mobile` (`MobileAppSettings`): `{ enabled, apiKey, keyCreatedAt, keyLabel }`. Managed only through `/api/mobile/config` (admin session required) — *not* through `update_settings`.
+  - `POST` actions: `enable`, `disable`, `generate` (creates/rotates `mob_` + 48 hex chars), `revoke` (clears the key and disables access), `update` (`keyLabel`).
+  - `GET` returns `{ enabled, apiKey, keyCreatedAt, keyLabel, baseUrl, endpoints, usage, serverTime }` with the **unmasked** key (admin only). `GET /api/dashboard/admin` exposes the key **masked** plus a `mobileStatus` block.
+- **Auth model** (two layers, `lib/mobile-auth.server.ts`):
+  1. Every request needs the deployment key via `x-api-key: mob_…` (or `Authorization: Bearer mob_…`). Missing key → `401`; access disabled → `503`.
+  2. End-user identity uses a **user token** from `/api/mobile/v1/auth/login`, sent as `x-user-token` (or `Authorization: Bearer <token>`) — HMAC-SHA256 signed, 30-day expiry, carries `{ userId, role, exp }`.
+- **Endpoints**: `GET health`, `GET providers` (`q`, `category`, `country`, `verified`, `page`, `pageSize`), `GET providers/[id]` (detail + slots + reviews), `POST auth/login`, `GET me`, `GET|POST bookings`, `PATCH bookings` (`{ bookingId, status: 'cancelled' }`).
+- **Booking parity**: mobile `POST /bookings` and the web `POST /api/bookings` both call `createBookingForCustomer()` in `lib/bookings.server.ts`, so validation, wallet debit, queueing and email/WhatsApp/SMS notifications stay identical. Mobile creation still enforces the email + mobile verification gate.
+- **Usage counters**: in-memory per-process counters (`globalThis`) shown in the admin panel — total requests, last request time, last route. They reset on server restart.
+- **UI**: admin → Settings → **Mobile App** tab: on/off toggle, API base URL + copy, key reveal/copy, generate/rotate/revoke, usage stats and endpoint list.
+
 ## 11. UI and design conventions
 
 - Palette: navy `#0A1628` (primary text/dark buttons), blue `#0E63B0` (links/CTAs), hover `#0A4A8A`, teal `#0D9488` (verified/success accents), page background `#F8FAFC`, cards `bg-white` + `border-slate-200` + `rounded-2xl`.
@@ -587,6 +611,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
 18. **Verification is required to book.** Customers must verify both email and mobile (`/verify`). Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified.
 19. **Google Maps needs billing.** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` must belong to a Cloud project with the Maps JavaScript API enabled **and billing turned on**. Without billing Google renders a grey "This page can't load Google Maps correctly" overlay, so `/api/maps/status` probes the key (cached 10 min) and the map component shows an unavailable panel instead. There is no third-party map fallback — Google Maps is the only provider. Settings → Map Setup can hide map features entirely; search, filters, directory cards and booking are unaffected.
+20. **Mobile API keys are stored in the JSON store, not env.** Rotating/revoking in Admin → Settings → Mobile App takes effect immediately; usage counters are per-process memory and reset on restart. The API trusts `x-api-key` — serve it only over HTTPS and treat a leaked key as full deployment access (revoke + rotate).
 
 ## 16. Validation checklist
 
