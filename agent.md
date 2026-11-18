@@ -105,7 +105,11 @@ lib/
   email.server.ts             Transactional email (Supabase Edge Function + logs)
   notifications.server.ts     WhatsApp webhook + queue notification logic
   supabase.server.ts          Admin/anon server clients + backend status
-  supabase.client.ts          Browser client (currently unused)
+  supabase.client.ts          Browser Supabase client (PKCE, explicit code exchange)
+  supabase-oauth.ts           "Continue with Google" full-page redirect + callback exchange
+  login-challenge-store.ts    Hands a 2FA challenge from /auth/callback to /login
+  sms.server.ts               Aakash SMS v4 transport (OTP + notifications)
+  verification.server.ts      Email/mobile OTP codes, cooldowns and verified flags
   api-client.ts               fastFetch cache, prefetchUrl, invalidateCache, mutateApi
   format.ts                   formatMoney / formatDuration / formatDateLabel / formatTime12h
   utils.ts                    cn()
@@ -288,14 +292,14 @@ Query: `date` (default tomorrow), `serviceId`. Returns `{ professional, reviews,
 
 ### `/api/bookings`
 - `GET ?providerId=&customerId=` → `{ bookings }`, newest first, `no-store`.
-- `POST` `{ providerId, serviceId, date, time, customerName, customerEmail, customerPhone, paymentMethod, notes }` → validates provider/service/slot; wallet debit when needed; sets `queueOrder`/`queueMinutes`; sends confirmation emails to customer + provider and WhatsApp (when enabled). `201`.
+- `POST` `{ providerId, serviceId, date, time, paymentMethod, notes }` → **requires a signed-in customer whose email and phone are both verified** (no cookie → `401 { loginRequired: true }`; unverified → `403 { verificationRequired: true, emailVerified, phoneVerified }`). Contact details always come from the account. Validates provider/service/slot; wallet debit when needed; sets `queueOrder`/`queueMinutes`; sends confirmation emails to customer + provider, WhatsApp and (when enabled) Aakash SMS. `201`.
 - `PATCH` `{ id, status, paymentStatus, paymentMethod, date, time }` → updates via `updateBookingStatus`.
 
 ### `/api/auth/session`
 
-`GET` session; `POST` actions `login | signup | forgot_password | reset_password | verify_two_factor | resend_two_factor | google_login`; `DELETE` logout.
+`GET` session; `POST` actions `login | signup | forgot_password | reset_password | verify_two_factor | resend_two_factor | supabase_login | google_login`; `DELETE` logout.
 
-When two-step authentication applies, `login` / `google_login` return
+When two-step authentication applies, `login` / `supabase_login` / `google_login` return
 `{ requiresTwoFactor: true, challengeId, method, maskedEmail, role, name }` **without** setting session
 cookies; the client then posts `verify_two_factor { challengeId, code }` (TOTP code, emailed 6-digit code,
 or a recovery code) to finish signing in. If the policy is on but SMTP is not configured, login falls open
@@ -327,10 +331,30 @@ leak them; `UserAccount.twoFactor` only carries `{ enabled, method, enabledAt }`
   even before they enrol, and is nudged to finish setup from their dashboard.
 - Enrolment and challenge state is in memory (`lib/two-factor.server.ts`), so restarting the server clears
   pending codes — users simply sign in again.
-- Google sign-in (`google_login { credential }`) verifies the Google ID token against
-  `oauth2.googleapis.com/tokeninfo`, checks `aud` against `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, then signs in or
-  provisions a customer account (`authProvider: 'google'`). It runs through the same 2FA gate.
+- Google sign-in uses Supabase OAuth with a **full-page redirect** (no pop-up): `/login` calls
+  `supabase.auth.signInWithOAuth({ provider: 'google', redirectTo: <origin>/auth/callback })`,
+  `/auth/callback` exchanges the PKCE code for an access token, then posts `supabase_login { accessToken }`.
+  The server verifies the token with `supabase.auth.getUser(accessToken)`, requires
+  `app_metadata.provider === 'google'`, then signs in or provisions a customer account
+  (`authProvider: 'google'`). It runs through the same 2FA gate; a pending challenge is handed to `/login`
+  through `sessionStorage` (`lib/login-challenge-store.ts`).
+- The legacy `google_login { credential }` action still verifies a Google ID token against
+  `oauth2.googleapis.com/tokeninfo` (checking `aud` against `NEXT_PUBLIC_GOOGLE_CLIENT_ID`) and resolves
+  through the same `resolveGoogleAccount` helper.
 
+### `/api/auth/verify`
+
+Contact verification for customers. `GET` → `{ user, verification: { email, phone, bothVerified, emailDeliveryConfigured, smsConfigured, smsEnabled } }`.
+
+| POST action | Fields | Effect |
+| --- | --- | --- |
+| `send_code` | `channel: 'email' \| 'phone'` | emails a 6-digit code or sends it through Aakash SMS (`60 s` resend cooldown, `10 min` TTL) |
+| `verify_code` | `channel`, `code` | marks `emailVerified` / `phoneVerified` (5 attempts max) |
+| `update_contact` | `email?`, `phone?` | changes the contact and clears its verified flag + pending code |
+
+Codes live in memory (`lib/verification.server.ts`) and reset the customer's verified flag when the
+email/phone changes. The `/verify` page drives all three actions; booking is blocked until both flags are
+true.
 
 ### `/api/contact`
 `POST { name, email, phone, subject, message }` → emails `Support@reserveme.org` (template `system_test`).
@@ -401,6 +425,8 @@ Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, profession
 | `remove_local_address` | `localAddressId` |
 | `update_settings` | `taxPercent`, `bookingLeadHours`, `emailRemindersEnabled`, `smsRemindersEnabled`, `whatsappEnabled`, `whatsappSenderNumber`, `autoNotifyNextQueue`, `autoApproveProviders`, `defaultCurrency`, `defaultPlatformFeeCents`, `maxGalleryImagesPerPro`, `availablePaymentMethods` |
 | `update_smtp_settings` | `smtpEnabled`, `smtpHost`, `smtpPort`, `smtpSecure`, `smtpUsername`, `smtpPassword`, `smtpFromName`, `smtpFromEmail`, `smtpReplyTo`, `smtpClearPassword` |
+| `update_sms_settings` | `smsEnabled`, `smsAuthToken`, `smsClearToken`, `smsSenderName`, `smsOtpEnabled`, `smsNotificationsEnabled` (Aakash SMS v4) |
+| `test_sms` | `smsTestTo` (10-digit Nepali mobile) → sends a test message through Aakash SMS v4 |
 | `test_smtp_connection` | — (verifies active SMTP transport) |
 | `send_marketing_email` | `marketingSubject`, `marketingMessage`, `marketingAudience: 'customers' \| 'professionals' \| 'all'` |
 | `update_subscription_status` | `subscriptionId`, `subscriptionStatus: 'active' \| 'suspended' \| 'expired' \| 'cancelled'` |
@@ -467,12 +493,13 @@ Commission is a first-class platform revenue stream, independent of Supabase.
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase clients (also `SUPABASE_URL` fallback server-side) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anon auth |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase admin client (DB mirror, auth admin) |
-| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google Identity Services client id for the "Continue with Google" button; when empty the button explains that Google sign-in is not configured |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Only used by the legacy `google_login` ID-token path (must match the Google OAuth client configured in Supabase); the "Continue with Google" button itself needs only the Supabase URL + anon key plus the Google provider enabled in Supabase |
 | `CRON_SECRET` | Guards `GET/POST /api/cron/commission-reminders` (`Authorization: Bearer <secret>`); the daily commission-reminder job is skipped when unset |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | Fallback application-level SMTP (used when custom SMTP is not enabled in the Admin Console) |
 | `SMTP_FROM` / `SMTP_FROM_NAME` / `SMTP_FROM_EMAIL` / `SMTP_REPLY_TO` | From/Reply-To overrides |
 | `SUPABASE_EMAIL_FROM` | From header |
 | `WHATSAPP_WEBHOOK_URL` | WhatsApp delivery (not in `.env.example`; add it if needed) |
+| `AAKASH_SMS_AUTH_TOKEN` | Aakash SMS v4 auth token fallback (Admin Console → Settings → SMS & OTP wins when set) |
 | `DISABLE_HMR` | `next.config.ts`: disables webpack watch when `"true"` |
 | `APP_URL` | Listed in `.env.example` but **not referenced** in code |
 
@@ -500,14 +527,15 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 7. **Simulated payments.** Card/Apple Pay/UPI are marked paid without a gateway; wallet balance is pure local state. No Stripe/etc.
 8. **Settings not enforced:** `bookingLeadHours`, `smsRemindersEnabled`, and `autoApproveProviders` are stored/displayed only. `computeAvailableSlots` ignores lead time, past dates, booking duration overlap (only exact start-time collisions), and staff count.
 9. **Auth surface:** cookies are not signed; `reserveme_role` is client-writable; no middleware protection for `/admin`, `/dashboard`, `/customer`.
-10. **`switchRole` is a stub**; `lib/supabase.client.ts` is currently unused.
+10. **`switchRole` is a stub**.
 11. **Lint is clean apart from `<img>` warnings** (`@next/next/no-img-element` on avatar/gallery images). No errors; builds ignore lint.
 12. **Multiple `description` names:** professional `update_profile` uses `descriptionText` for the business description; do not confuse it with `ServiceItem.description`.
 13. **Two sitemaps:** Next generates `/sitemap.xml` (`app/sitemap.ts`), and a custom `/site.xml` route exists; both are advertised in `robots.ts`.
 14. **Image sources:** files under `src/assets/images/` are not served by Next; runtime assets live in `public/`. Blog/`gallery` fields store either `/images/...` paths or `imageFileName` values prefixed by the page.
 15. **FX rates are static.** `lib/currency.ts` converts dashboard money with a fixed `CURRENCY_PER_USD` table; there is no live rate feed, so converted figures are indicative. Aggregates without a source currency are treated as USD.
-16. **Google sign-in needs configuration.** Without `NEXT_PUBLIC_GOOGLE_CLIENT_ID` the button reports that Google sign-in is unavailable; the ID token is verified against Google's `tokeninfo` endpoint (no client secret is used).
+16. **Google sign-in needs Supabase configuration.** Enable the Google provider in Supabase → Authentication → Providers (client ID + secret) and add `<origin>/auth/callback` to Authentication → URL Configuration → Redirect URLs. The button renders whenever the Supabase URL + anon key are set; a disabled provider or unlisted redirect URL surfaces a configuration error in the UI. The legacy `google_login` ID-token path additionally needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
 17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
+18. **Verification is required to book.** Customers must verify both email and mobile (`/verify`). Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified.
 
 ## 16. Validation checklist
 

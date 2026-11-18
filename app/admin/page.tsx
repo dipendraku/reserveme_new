@@ -64,6 +64,7 @@ import type {
   ProviderCommissionConfig,
   ProviderSubscription,
   ReviewRecord,
+  SmsPublicConfig,
   SmtpPublicConfig,
   SubscriptionPlan,
   SubscriptionStatus,
@@ -109,6 +110,7 @@ interface AdminPayload {
   localAddresses: LocalAddressEntry[];
   settings: PlatformSettings;
   smtpStatus: SmtpPublicConfig;
+  smsStatus: SmsPublicConfig;
   services: AdminServiceSummary[];
   subscriptionPlans: SubscriptionPlan[];
   providerSubscriptions: ProviderSubscription[];
@@ -212,6 +214,16 @@ export default function AdminDashboardPage() {
   const [smtpReplyTo, setSmtpReplyTo] = useState('');
   const [smtpTesting, setSmtpTesting] = useState(false);
 
+  // SMS / Aakash SMS OTP drafts
+  const [smsEnabled, setSmsEnabled] = useState(false);
+  const [smsAuthToken, setSmsAuthToken] = useState('');
+  const [smsClearToken, setSmsClearToken] = useState(false);
+  const [smsSenderName, setSmsSenderName] = useState('ReserveMe');
+  const [smsOtpEnabled, setSmsOtpEnabled] = useState(true);
+  const [smsNotificationsEnabled, setSmsNotificationsEnabled] = useState(true);
+  const [smsTestTo, setSmsTestTo] = useState('');
+  const [smsTesting, setSmsTesting] = useState(false);
+
   // Marketing broadcast drafts
   const [marketingSubject, setMarketingSubject] = useState('');
   const [marketingMessage, setMarketingMessage] = useState('');
@@ -261,7 +273,7 @@ export default function AdminDashboardPage() {
 
   // Settings sub-tabs & served-country drafts
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security'
+    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms'
   >('fees');
   const [newCountryCode, setNewCountryCode] = useState('');
   const [newCountryName, setNewCountryName] = useState('');
@@ -401,6 +413,15 @@ export default function AdminDashboardPage() {
     setSmtpFromEmail(smtp?.fromEmail || smtpStatus?.fromEmail || '');
     setSmtpReplyTo(smtp?.replyTo || smtpStatus?.replyTo || '');
 
+    const sms = data.settings.sms;
+    const smsStatus = data.smsStatus;
+    setSmsEnabled(Boolean(sms?.enabled));
+    setSmsAuthToken('');
+    setSmsClearToken(false);
+    setSmsSenderName(sms?.senderName || smsStatus?.senderName || 'ReserveMe');
+    setSmsOtpEnabled(sms?.otpEnabled !== false);
+    setSmsNotificationsEnabled(sms?.notificationsEnabled !== false);
+
     if (data.settings.categories.length > 0) {
       setNewProCategory((prev) =>
         data.settings.categories.includes(prev) ? prev : data.settings.categories[0]
@@ -496,6 +517,34 @@ export default function AdminDashboardPage() {
       if (result?.message) showNotice(result.message);
     } finally {
       setSmtpTesting(false);
+    }
+  };
+
+  const handleSaveSmsSettings = async () => {
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_sms_settings',
+      smsEnabled,
+      smsAuthToken: smsAuthToken.trim() || undefined,
+      smsClearToken,
+      smsSenderName,
+      smsOtpEnabled,
+      smsNotificationsEnabled,
+    });
+    setSmsAuthToken('');
+    setSmsClearToken(false);
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleTestSms = async () => {
+    setSmsTesting(true);
+    try {
+      const result = await runAdminMutation<{ message?: string }>({
+        action: 'test_sms',
+        smsTestTo,
+      });
+      if (result?.message) showNotice(result.message);
+    } finally {
+      setSmsTesting(false);
     }
   };
 
@@ -3902,6 +3951,7 @@ export default function AdminDashboardPage() {
                   { id: 'countries' as const, label: 'Countries to Serve', icon: Globe2 },
                   { id: 'locations' as const, label: 'Local Addresses', icon: MapPin },
                   { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
+                  { id: 'sms' as const, label: 'SMS & OTP', icon: MessageCircle },
                 ].map((sub) => {
                   const Icon = sub.icon;
                   const active = settingsSubTab === sub.id;
@@ -4608,6 +4658,197 @@ export default function AdminDashboardPage() {
                     </table>
                   </div>
                 </section>
+              )}
+
+              {settingsSubTab === 'sms' && (
+                <div className="max-w-4xl space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                          <MessageCircle className="size-4 text-[#0E63B0]" />
+                          <span>Aakash SMS (Nepal)</span>
+                        </h2>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          Mobile OTP verification and notification SMS are delivered through the
+                          Aakash SMS v4 API. Get the auth token from your Aakash SMS dashboard and
+                          paste it below (or set AAKASH_SMS_AUTH_TOKEN in .env).
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          payload.smsStatus.configured
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {payload.smsStatus.configured ? 'SMS ready' : 'Not configured'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-3">
+                      <div>
+                        <p className="text-slate-400">Gateway</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">Aakash SMS v4</p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">Token source</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">
+                          {payload.smsStatus.tokenSource === 'custom'
+                            ? 'Admin Console (custom)'
+                            : payload.smsStatus.tokenSource === 'environment'
+                              ? '.env variable'
+                              : 'Not configured'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">Sender name</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">
+                          {payload.smsStatus.senderName || 'ReserveMe'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSaveSmsSettings();
+                      }}
+                      className="space-y-4"
+                    >
+                      <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={smsEnabled}
+                          onChange={(e) => setSmsEnabled(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <strong className="font-semibold text-[#0A1628]">
+                            Enable SMS for this platform
+                          </strong>
+                          <span className="mt-0.5 block text-slate-500">
+                            Master switch. When off, no OTP or notification SMS is sent.
+                          </span>
+                        </span>
+                      </label>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Auth token
+                          </label>
+                          <input
+                            type="password"
+                            value={smsAuthToken}
+                            onChange={(e) => setSmsAuthToken(e.target.value)}
+                            placeholder={
+                              payload.smsStatus.tokenConfigured
+                                ? '•••••••• (unchanged)'
+                                : 'Aakash SMS auth token'
+                            }
+                            autoComplete="new-password"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                          />
+                          <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <input
+                              type="checkbox"
+                              checked={smsClearToken}
+                              onChange={(e) => {
+                                setSmsClearToken(e.target.checked);
+                                if (e.target.checked) setSmsAuthToken('');
+                              }}
+                            />
+                            Remove the saved token
+                          </label>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Sender name
+                          </label>
+                          <input
+                            type="text"
+                            value={smsSenderName}
+                            onChange={(e) => setSmsSenderName(e.target.value)}
+                            placeholder="ReserveMe"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={smsOtpEnabled}
+                            onChange={(e) => setSmsOtpEnabled(e.target.checked)}
+                            className="mt-0.5"
+                          />
+                          <span>
+                            <strong className="font-semibold text-[#0A1628]">
+                              Send mobile verification OTPs
+                            </strong>
+                            <span className="mt-0.5 block text-slate-500">
+                              Required for customers to verify their phone before booking.
+                            </span>
+                          </span>
+                        </label>
+                        <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={smsNotificationsEnabled}
+                            onChange={(e) => setSmsNotificationsEnabled(e.target.checked)}
+                            className="mt-0.5"
+                          />
+                          <span>
+                            <strong className="font-semibold text-[#0A1628]">
+                              Send booking &amp; queue notification SMS
+                            </strong>
+                            <span className="mt-0.5 block text-slate-500">
+                              Booking confirmations and queue alerts go out by SMS too.
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                      >
+                        <Check className="size-3.5" />
+                        <span>Save SMS Settings</span>
+                      </button>
+                    </form>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#0A1628]">Send a test SMS</h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Sends one message through the saved Aakash SMS configuration. Use a
+                        10-digit Nepali mobile number.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      <input
+                        type="tel"
+                        value={smsTestTo}
+                        onChange={(e) => setSmsTestTo(e.target.value)}
+                        placeholder="98XXXXXXXX"
+                        className="h-10 w-full max-w-xs rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleTestSms()}
+                        disabled={smsTesting || !smsTestTo.trim()}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        <Send className="size-3.5" />
+                        <span>{smsTesting ? 'Sending…' : 'Send test SMS'}</span>
+                      </button>
+                    </div>
+                  </section>
+                </div>
               )}
 
               {settingsSubTab === 'security' && (() => {

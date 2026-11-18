@@ -2,9 +2,9 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { CalendarDays, CheckCircle2, Clock, MapPin, Wallet } from 'lucide-react';
-import { fastFetch, mutateApi } from '@/lib/api-client';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { CalendarDays, CheckCircle2, Clock, MapPin, ShieldAlert, Wallet } from 'lucide-react';
+import { fastFetch, invalidateCache } from '@/lib/api-client';
 import { formatDateLabel, formatDuration, formatMoney, formatTime12h } from '@/lib/format';
 import { useAppSession } from '@/components/app-providers';
 import type { BookingRecord, ProfessionalProfile } from '@/lib/types';
@@ -31,8 +31,9 @@ function paymentLabel(method: string): string {
 }
 
 function BookContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useAppSession();
+  const { user, isSessionLoading } = useAppSession();
 
   const initialProviderId = searchParams.get('provider') ?? 'pro-elena';
   const initialServiceId = searchParams.get('service') ?? '';
@@ -94,6 +95,11 @@ function BookContent() {
       : currentProvider.services[0]?.id ?? '';
   }, [currentProvider, selectedServiceId]);
 
+  const verificationMissing = Boolean(user) && (!user?.emailVerified || !user?.phoneVerified);
+  const returnTo = `/book?provider=${encodeURIComponent(selectedProviderId)}&service=${encodeURIComponent(effectiveServiceId || selectedServiceId)}`;
+  const verifyHref = `/verify?next=${encodeURIComponent(returnTo)}`;
+  const signInHref = `/login?next=${encodeURIComponent(returnTo)}`;
+
   useEffect(() => {
     if (!selectedProviderId || !effectiveServiceId || !date) return;
     let active = true;
@@ -142,13 +148,21 @@ function BookContent() {
       setError('Please select a service, date, and open time slot.');
       return;
     }
+    if (!user) {
+      router.push(signInHref);
+      return;
+    }
+    if (verificationMissing) {
+      router.push(verifyHref);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      const res = await mutateApi<{ booking: BookingRecord }>(
-        '/api/bookings',
-        'POST',
-        {
+      const res = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           providerId: currentProvider.id,
           serviceId: currentService.id,
           date,
@@ -158,10 +172,32 @@ function BookContent() {
           customerPhone,
           paymentMethod,
           notes,
-        },
-        ['/api/dashboard/customer', '/api/dashboard/professional', '/api/dashboard/admin', '/api/auth/session']
-      );
-      setConfirmedBooking(res.booking);
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        booking?: BookingRecord;
+        error?: string;
+        verificationRequired?: boolean;
+        loginRequired?: boolean;
+      };
+
+      if (!res.ok) {
+        if (data.verificationRequired) {
+          router.push(verifyHref);
+          return;
+        }
+        if (data.loginRequired) {
+          router.push(signInHref);
+          return;
+        }
+        throw new Error(data.error || 'Unable to confirm booking.');
+      }
+
+      invalidateCache('/api/dashboard/customer');
+      invalidateCache('/api/dashboard/professional');
+      invalidateCache('/api/dashboard/admin');
+      invalidateCache('/api/auth/session');
+      if (data.booking) setConfirmedBooking(data.booking);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to confirm booking.');
     } finally {
@@ -230,6 +266,23 @@ function BookContent() {
 
         <form onSubmit={handleConfirm} className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr]">
           <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6">
+            {!isSessionLoading && (!user || verificationMissing) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                <span className="flex items-center gap-2">
+                  <ShieldAlert className="size-4 shrink-0" />
+                  {user
+                    ? 'Verify both your email and mobile number to book a service.'
+                    : 'Sign in to your verified ReserveMe account to book a service.'}
+                </span>
+                <Link
+                  href={user ? verifyHref : signInHref}
+                  className="inline-flex h-8 items-center rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                >
+                  {user ? 'Verify now' : 'Sign in'}
+                </Link>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                 {error}
@@ -312,9 +365,10 @@ function BookContent() {
                 <input
                   type="text"
                   required
+                  readOnly={Boolean(user)}
                   value={customerName}
                   onChange={(e) => setCustomerNameDraft(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm read-only:bg-slate-50 read-only:text-slate-500"
                 />
               </div>
               <div>
@@ -322,18 +376,20 @@ function BookContent() {
                 <input
                   type="email"
                   required
+                  readOnly={Boolean(user)}
                   value={customerEmail}
                   onChange={(e) => setCustomerEmailDraft(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm read-only:bg-slate-50 read-only:text-slate-500"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600">Phone (for WhatsApp queue alerts)</label>
+                <label className="block text-xs font-semibold text-slate-600">Mobile (SMS queue alerts)</label>
                 <input
                   type="text"
+                  readOnly={Boolean(user)}
                   value={customerPhone}
                   onChange={(e) => setCustomerPhoneDraft(e.target.value)}
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm read-only:bg-slate-50 read-only:text-slate-500"
                 />
               </div>
               <div>

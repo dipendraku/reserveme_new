@@ -8,11 +8,13 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
-  KeyRound,
   LayoutGrid,
+  Mail,
   MapPin,
   Plus,
   Search,
+  ShieldCheck,
+  Smartphone,
   Star,
   Trash2,
   UserRound,
@@ -32,6 +34,22 @@ import type {
   WalletTransaction,
 } from '@/lib/types';
 
+interface CustomerVerificationSummary {
+  email: { value: string; verified: boolean };
+  phone: { value: string; verified: boolean };
+  bothVerified: boolean;
+  emailDeliveryConfigured: boolean;
+  smsConfigured: boolean;
+  smsEnabled: boolean;
+}
+
+interface CustomerCountryOption {
+  code: string;
+  name: string;
+  dialCode: string;
+  currency: string;
+}
+
 interface CustomerPayload {
   user: UserAccount;
   walletBalanceCents: number;
@@ -50,6 +68,8 @@ interface CustomerPayload {
   reviews: ReviewRecord[];
   /** Platform default currency — every dashboard figure is shown in this currency. */
   defaultCurrency: string;
+  verification: CustomerVerificationSummary;
+  countries: CustomerCountryOption[];
 }
 
 export default function CustomerDashboardPage() {
@@ -72,14 +92,14 @@ export default function CustomerDashboardPage() {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
 
-  // Profile & password states
+  // Profile & contact states
   const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
   const [profileAddress, setProfileAddress] = useState('');
-  const [profileCity, setProfileCity] = useState('');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [profileState, setProfileState] = useState('');
+  const [profileDistrict, setProfileDistrict] = useState('');
+  const [profileCountry, setProfileCountry] = useState('');
 
   // Wallet & payment method states
   const [topupAmountDollars, setTopupAmountDollars] = useState('50');
@@ -93,9 +113,12 @@ export default function CustomerDashboardPage() {
     setError(null);
     setPayload(data);
     setProfileName(data.user.name);
+    setProfileEmail(data.user.email);
     setProfilePhone(data.user.phone);
     setProfileAddress(data.user.address);
-    setProfileCity(data.user.city);
+    setProfileState(data.user.state ?? '');
+    setProfileDistrict(data.user.district ?? '');
+    setProfileCountry(data.user.countryCode ?? '');
     if (data.pendingReviewBookings.length > 0) {
       setReviewBookingId((prev) => prev || data.pendingReviewBookings[0].id);
     }
@@ -232,46 +255,14 @@ export default function CustomerDashboardPage() {
           name: profileName,
           phone: profilePhone,
           address: profileAddress,
-          city: profileCity,
+          state: profileState,
+          district: profileDistrict,
+          countryCode: profileCountry,
         },
-        ['/api/dashboard/customer']
+        ['/api/dashboard/customer', '/api/auth/session', '/api/auth/verify']
       );
-      showNotice('Profile details updated.');
+      showNotice('Profile and contact details updated.');
       await loadData(true);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (newPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('New password and confirmation do not match.');
-      return;
-    }
-    setBusyId('password');
-    try {
-      await mutateApi(
-        '/api/dashboard/customer',
-        'POST',
-        {
-          action: 'change_password',
-          currentPassword,
-          newPassword,
-        },
-        ['/api/dashboard/customer']
-      );
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      showNotice('Password updated successfully.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update password.');
     } finally {
       setBusyId(null);
     }
@@ -1132,125 +1123,193 @@ export default function CustomerDashboardPage() {
           )}
 
           {activeTab === 'profile' && (
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="space-y-6">
+              <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                      <ShieldCheck className="size-4 text-[#0E63B0]" />
+                      <span>Account Verification</span>
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Both the email address and mobile number must be verified before booking a
+                      service.
+                    </p>
+                  </div>
+                  <Link
+                    href="/verify"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                  >
+                    <ShieldCheck className="size-3.5" />
+                    <span>
+                      {payload.verification.bothVerified ? 'Manage verification' : 'Verify now'}
+                    </span>
+                  </Link>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        <Mail className="size-3" />
+                        Email
+                      </p>
+                      <p className="truncate text-sm font-medium text-[#0A1628]">
+                        {payload.user.email || 'Not provided'}
+                      </p>
+                    </div>
+                    {payload.verification.email.verified ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="size-3" />
+                        Verified
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                        Not verified
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        <Smartphone className="size-3" />
+                        Mobile
+                      </p>
+                      <p className="truncate text-sm font-medium text-[#0A1628]">
+                        {payload.user.phone || 'Not provided'}
+                      </p>
+                    </div>
+                    {payload.verification.phone.verified ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="size-3" />
+                        Verified
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                        Not verified
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {!payload.verification.bothVerified && (
+                  <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Booking is locked until both verifications are complete.
+                  </p>
+                )}
+              </section>
+
               <form
                 onSubmit={handleSaveProfile}
                 className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
               >
-                <h2 className="text-base font-semibold text-[#0A1628]">
-                  Customer Profile &amp; Contact Details
-                </h2>
+                <div>
+                  <h2 className="text-base font-semibold text-[#0A1628]">
+                    Customer Profile &amp; Contact Details
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Keep these details current so bookings, receipts and queue alerts reach you.
+                  </p>
+                </div>
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600">Full Name</label>
                     <input
                       type="text"
+                      required
                       value={profileName}
                       onChange={(e) => setProfileName(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600">Phone (WhatsApp)</label>
+                    <label className="block text-xs font-semibold text-slate-600">Email</label>
                     <input
-                      type="text"
+                      type="email"
+                      value={profileEmail}
+                      readOnly
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-500"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {payload.verification.email.verified
+                        ? 'Email verified. Contact support to change it.'
+                        : 'Change and verify your email on the verification page.'}
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Contact</label>
+                    <input
+                      type="tel"
                       value={profilePhone}
                       onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="98XXXXXXXX"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Changing your number requires SMS re-verification.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Country</label>
+                    <select
+                      value={profileCountry}
+                      onChange={(e) => setProfileCountry(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                    >
+                      <option value="">Select a country</option>
+                      {(payload.countries ?? []).map((country) => (
+                        <option key={country.code} value={country.code}>
+                          {country.name} ({country.dialCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">State</label>
+                    <input
+                      type="text"
+                      value={profileState}
+                      onChange={(e) => setProfileState(e.target.value)}
+                      placeholder="e.g. Bagmati"
                       className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600">Street Address</label>
+                    <label className="block text-xs font-semibold text-slate-600">District</label>
                     <input
                       type="text"
+                      value={profileDistrict}
+                      onChange={(e) => setProfileDistrict(e.target.value)}
+                      placeholder="e.g. Kathmandu"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Full Address
+                    </label>
+                    <textarea
+                      rows={2}
                       value={profileAddress}
                       onChange={(e) => setProfileAddress(e.target.value)}
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600">City</label>
-                    <input
-                      type="text"
-                      value={profileCity}
-                      onChange={(e) => setProfileCity(e.target.value)}
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                      placeholder="Street, landmark, ward, city"
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                     />
                   </div>
                 </div>
+
                 <button
                   type="submit"
                   disabled={busyId === 'profile'}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0] disabled:opacity-60"
                 >
                   <CheckCircle2 className="size-4" />
-                  <span>Save Profile Changes</span>
+                  <span>{busyId === 'profile' ? 'Saving…' : 'Save Profile Changes'}</span>
                 </button>
               </form>
 
-              <form
-                onSubmit={handleChangePassword}
-                className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 self-start"
-              >
-                <div className="flex items-center gap-2">
-                  <KeyRound className="size-4 text-[#0E63B0]" />
-                  <h2 className="text-base font-semibold text-[#0A1628]">Change Account Password</h2>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600">
-                    Current Password
-                  </label>
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Enter current password"
-                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                  />
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600">
-                      New Password
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Min 6 characters"
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600">
-                      Confirm New Password
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Repeat new password"
-                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  disabled={busyId === 'password'}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
-                >
-                  <KeyRound className="size-4" />
-                  <span>Update Password</span>
-                </button>
-              </form>
-
-              <div className="lg:col-span-2">
-                <AccountSecurity />
-              </div>
+              <AccountSecurity />
             </div>
           )}
         </>

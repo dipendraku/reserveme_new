@@ -13,6 +13,7 @@ import {
   updateBookingStatus,
   verifyUserPassword,
 } from '@/lib/store.server';
+import { getVerificationSummary, clearVerificationCode } from '@/lib/verification.server';
 import type { ReviewRecord, SavedPaymentMethod, UserRole } from '@/lib/types';
 
 async function getActiveCustomer() {
@@ -70,6 +71,15 @@ export async function GET() {
       pendingReviewBookings,
       reviews: myReviews,
       defaultCurrency: store.settings.defaultCurrency,
+      verification: getVerificationSummary(user),
+      countries: store.settings.servedCountries
+        .filter((country) => country.enabled)
+        .map((country) => ({
+          code: country.code,
+          name: country.name,
+          dialCode: country.dialCode,
+          currency: country.currency,
+        })),
       meta: { queryMs: Math.max(1, Math.round(performance.now() - startedAt)) },
     },
     { headers: { 'Cache-Control': 'no-store' } }
@@ -101,6 +111,9 @@ export async function POST(request: Request) {
     phone?: string;
     address?: string;
     city?: string;
+    state?: string;
+    district?: string;
+    countryCode?: string;
     currentPassword?: string;
     newPassword?: string;
     paymentType?: SavedPaymentMethod['type'];
@@ -184,12 +197,41 @@ export async function POST(request: Request) {
 
   if (body.action === 'update_profile') {
     if (body.name?.trim()) user.name = body.name.trim();
-    if (body.phone?.trim()) user.phone = body.phone.trim();
-    if (body.address?.trim()) user.address = body.address.trim();
-    if (body.city?.trim()) user.city = body.city.trim();
+    if (body.phone !== undefined) {
+      const nextPhone = body.phone.trim();
+      if (nextPhone !== user.phone) {
+        // A changed number must be re-verified before booking is unlocked again.
+        user.phone = nextPhone;
+        user.phoneVerified = false;
+        user.phoneVerifiedAt = undefined;
+        clearVerificationCode(user.id, 'phone');
+      }
+    }
+    if (body.address !== undefined) user.address = body.address.trim();
+    if (body.city !== undefined) user.city = body.city.trim();
+    if (body.state !== undefined) user.state = body.state.trim();
+    if (body.district !== undefined) user.district = body.district.trim();
+    if (body.countryCode?.trim()) {
+      const code = body.countryCode.trim().toUpperCase();
+      const served = store.settings.servedCountries.find(
+        (country) => country.enabled && country.code === code
+      );
+      if (!served) {
+        return NextResponse.json(
+          { error: 'Choose a country that ReserveMe currently serves.' },
+          { status: 400 }
+        );
+      }
+      user.countryCode = served.code;
+      user.currency = served.currency;
+    }
     bumpStoreVersion();
     void syncUserToSupabase(user);
-    return NextResponse.json({ user, message: 'Profile updated.' });
+    return NextResponse.json({
+      user,
+      verification: getVerificationSummary(user),
+      message: 'Profile updated.',
+    });
   }
 
   if (body.action === 'change_password') {

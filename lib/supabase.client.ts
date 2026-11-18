@@ -34,7 +34,9 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
           flowType: 'pkce',
           persistSession: true,
           autoRefreshToken: true,
-          detectSessionInUrl: true,
+          // The OAuth hand-off is exchanged explicitly on /auth/callback so the
+          // single-use PKCE code is never consumed twice.
+          detectSessionInUrl: false,
         },
       });
     } catch {

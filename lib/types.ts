@@ -38,10 +38,20 @@ export interface UserAccount {
   avatarUrl: string;
   address: string;
   city: string;
+  /** State / province of the contact address. */
+  state?: string;
+  /** District / county of the contact address. */
+  district?: string;
   /** ISO 3166-1 alpha-2 country code selected at registration (must be a served country). */
   countryCode?: string;
   /** Currency derived from `countryCode` at registration time. */
   currency?: string;
+  /** Email confirmed with an emailed one-time code (or a verified Google account). */
+  emailVerified?: boolean;
+  /** Mobile number confirmed with an SMS one-time code. */
+  phoneVerified?: boolean;
+  emailVerifiedAt?: string;
+  phoneVerifiedAt?: string;
   suspended: boolean;
   walletBalanceCents: number;
   savedPaymentMethods: SavedPaymentMethod[];
@@ -226,6 +236,7 @@ export interface EmailLogRecord {
     | 'role_upgraded'
     | 'password_reset'
     | 'queue_alert'
+    | 'email_verification'
     | 'marketing'
     | 'system_test';
   bodyPreview: string;
@@ -271,6 +282,34 @@ export interface SmtpPublicConfig {
   fromEmail: string;
   replyTo: string;
   passwordConfigured: boolean;
+}
+
+/**
+ * Aakash SMS (Nepal) transport used for mobile OTP verification and
+ * notification SMS. The auth token can also come from AAKASH_SMS_AUTH_TOKEN.
+ */
+export interface SmsSettings {
+  /** Master switch: when false no SMS is ever sent. */
+  enabled: boolean;
+  provider: 'aakashsms';
+  /** API token from the Aakash SMS dashboard. */
+  authToken: string;
+  senderName: string;
+  /** Send mobile verification OTPs. */
+  otpEnabled: boolean;
+  /** Send booking / queue notification SMS. */
+  notificationsEnabled: boolean;
+}
+
+export interface SmsPublicConfig {
+  enabled: boolean;
+  configured: boolean;
+  provider: 'aakashsms';
+  senderName: string;
+  otpEnabled: boolean;
+  notificationsEnabled: boolean;
+  tokenConfigured: boolean;
+  tokenSource: 'custom' | 'environment' | 'none';
 }
 
 export type DistanceUnit = 'km' | 'mi';
@@ -322,6 +361,7 @@ export interface PlatformSettings {
   twoFactorPolicy: TwoFactorPolicy;
   localAddresses: LocalAddressEntry[];
   smtp: SmtpSettings;
+  sms: SmsSettings;
   /** Markets this instance serves. Registration is restricted to enabled entries. */
   servedCountries: ServedCountry[];
   units: UnitSettings;

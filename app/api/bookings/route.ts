@@ -2,6 +2,8 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { sendTransactionalEmail } from '@/lib/email.server';
 import { sendWhatsappNotification } from '@/lib/notifications.server';
+import { sendSms } from '@/lib/sms.server';
+import { isCustomerVerified } from '@/lib/verification.server';
 import {
   bumpStoreVersion,
   chargeCustomerWallet,
@@ -9,11 +11,10 @@ import {
   computeBookingTotals,
   getStore,
   resolveCountryPricing,
-  resolveSessionUser,
   syncBookingToSupabase,
   updateBookingStatus,
 } from '@/lib/store.server';
-import type { BookingRecord, BookingStatus, UserRole } from '@/lib/types';
+import type { BookingRecord, BookingStatus } from '@/lib/types';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -49,8 +50,38 @@ export async function POST(request: Request) {
   const store = getStore();
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
-  const roleCookie = cookieStore.get('reserveme_role')?.value as UserRole | undefined;
-  const sessionUser = resolveSessionUser(uid, roleCookie ?? 'customer');
+
+  if (!uid) {
+    return NextResponse.json(
+      {
+        error: 'Sign in to your verified ReserveMe account before booking.',
+        loginRequired: true,
+        verificationRequired: true,
+      },
+      { status: 401 }
+    );
+  }
+
+  const sessionUser = store.users.find((candidate) => candidate.id === uid) ?? null;
+  if (!sessionUser || sessionUser.suspended) {
+    return NextResponse.json(
+      { error: 'Your session expired. Please sign in again.', loginRequired: true },
+      { status: 401 }
+    );
+  }
+
+  // Both the email address and the mobile number must be verified to book.
+  if (sessionUser.role === 'customer' && !isCustomerVerified(sessionUser)) {
+    return NextResponse.json(
+      {
+        error: 'Verify your email address and mobile number before booking a service.',
+        verificationRequired: true,
+        emailVerified: sessionUser.emailVerified === true,
+        phoneVerified: sessionUser.phoneVerified === true,
+      },
+      { status: 403 }
+    );
+  }
 
   const provider = store.professionals.find((p) => p.id === body.providerId);
   if (!provider) {
@@ -70,9 +101,10 @@ export async function POST(request: Request) {
 
   const date = (body.date ?? '').trim();
   const time = (body.time ?? '').trim();
-  const customerName = (body.customerName ?? sessionUser.name).trim();
-  const customerEmail = (body.customerEmail ?? sessionUser.email).trim().toLowerCase();
-  const customerPhone = (body.customerPhone ?? sessionUser.phone).trim();
+  // Bookings always use the signed-in (verified) account contact details.
+  const customerName = sessionUser.name.trim();
+  const customerEmail = sessionUser.email.trim().toLowerCase();
+  const customerPhone = sessionUser.phone.trim();
   const chosenMethod = (body.paymentMethod || provider.paymentMethods[0] || 'card').trim();
 
   if (!date || !time || !customerName || !customerEmail) {
@@ -190,6 +222,17 @@ export async function POST(request: Request) {
       toPhone: booking.customerPhone,
       recipientName: booking.customerName,
       message: `ReserveMe Confirmed: ${booking.serviceName} at ${booking.providerBusinessName} on ${booking.date} at ${booking.time}. Queue #${booking.queueOrder} (~${booking.queueMinutes} min wait).`,
+    });
+  }
+
+  if (
+    store.settings.sms.enabled &&
+    store.settings.sms.notificationsEnabled &&
+    booking.customerPhone
+  ) {
+    await sendSms({
+      to: booking.customerPhone,
+      text: `ReserveMe: ${booking.serviceName} at ${booking.providerBusinessName} confirmed for ${booking.date} ${booking.time}. Queue #${booking.queueOrder} (~${booking.queueMinutes} min).`,
     });
   }
 

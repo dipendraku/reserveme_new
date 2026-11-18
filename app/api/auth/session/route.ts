@@ -134,6 +134,83 @@ async function beginSessionOrChallenge(user: UserAccount) {
   });
 }
 
+interface GoogleProfile {
+  email: string;
+  name?: string;
+  picture?: string;
+}
+
+type GoogleAccountResult = { user: UserAccount } | { response: NextResponse };
+
+/**
+ * Finds the local account for a verified Google identity, links the Google
+ * provider to an existing password account, or provisions a new customer.
+ */
+function resolveGoogleAccount(profile: GoogleProfile): GoogleAccountResult {
+  const store = getStore();
+  const email = profile.email.trim().toLowerCase();
+  if (!email) {
+    return {
+      response: NextResponse.json(
+        { error: 'Google did not return an email address.' },
+        { status: 401 }
+      ),
+    };
+  }
+
+  let user = store.users.find((candidate) => candidate.email.toLowerCase() === email) ?? null;
+
+  if (user?.suspended) {
+    return {
+      response: NextResponse.json(
+        { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (!user) {
+    const defaultCountry = getDefaultServedCountry();
+    const newUser: UserAccount = {
+      id: `user-${Date.now().toString(36)}`,
+      name: profile.name?.trim() || email.split('@')[0],
+      email,
+      phone: '',
+      role: 'customer',
+      authProvider: 'google',
+      avatarUrl: profile.picture || '/images/pro_avatar_sophia.jpg',
+      address: '',
+      city: defaultCountry ? defaultCountry.name : '',
+      countryCode: defaultCountry?.code,
+      currency: defaultCountry?.currency,
+      // Google has already verified ownership of the mailbox.
+      emailVerified: true,
+      emailVerifiedAt: new Date().toISOString(),
+      phoneVerified: false,
+      suspended: false,
+      walletBalanceCents: 0,
+      savedPaymentMethods: [],
+      walletTransactions: [],
+      createdAt: new Date().toISOString(),
+      lastActiveAt: new Date().toISOString(),
+      twoFactor: null,
+    };
+    store.users.push(newUser);
+    bumpStoreVersion();
+    void syncUserToSupabase(newUser);
+    user = newUser;
+  } else if (user.authProvider !== 'google') {
+    // Link the Google identity to the existing password account.
+    user.authProvider = user.authProvider ?? 'password';
+    user.avatarUrl = user.avatarUrl || profile.picture || '';
+    user.emailVerified = true;
+    user.emailVerifiedAt = user.emailVerifiedAt ?? new Date().toISOString();
+    bumpStoreVersion();
+  }
+
+  return { user };
+}
+
 export async function GET() {
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
@@ -198,7 +275,8 @@ export async function POST(request: Request) {
       | 'reset_password'
       | 'verify_two_factor'
       | 'resend_two_factor'
-      | 'google_login';
+      | 'google_login'
+      | 'supabase_login';
     role?: UserRole;
     email?: string;
     password?: string;
@@ -206,12 +284,15 @@ export async function POST(request: Request) {
     phone?: string;
     city?: string;
     address?: string;
+    state?: string;
+    district?: string;
     avatarUrl?: string;
     countryCode?: string;
     code?: string;
     newPassword?: string;
     challengeId?: string;
     credential?: string;
+    accessToken?: string;
   };
 
   const store = getStore();
@@ -568,49 +649,76 @@ export async function POST(request: Request) {
       );
     }
 
-    let user = store.users.find((candidate) => candidate.email.toLowerCase() === email) ?? null;
+    const resolved = resolveGoogleAccount({
+      email,
+      name: profile.name,
+      picture: profile.picture,
+    });
+    if ('response' in resolved) return resolved.response;
 
-    if (user?.suspended) {
+    return beginSessionOrChallenge(resolved.user);
+  }
+
+  if (body.action === 'supabase_login') {
+    const accessToken = (body.accessToken ?? '').trim();
+    if (!accessToken) {
+      return NextResponse.json({ error: 'Missing Google access token.' }, { status: 400 });
+    }
+
+    const supabaseAnon = getSupabaseServerAnon();
+    if (!supabaseAnon) {
       return NextResponse.json(
-        { error: 'This account is currently suspended. Please contact support@reserveme.org.' },
-        { status: 403 }
+        { error: 'Google sign-in is not configured for this deployment.' },
+        { status: 503 }
       );
     }
 
-    if (!user) {
-      const defaultCountry = getDefaultServedCountry();
-      const newUser: UserAccount = {
-        id: `user-${Date.now().toString(36)}`,
-        name: profile.name?.trim() || email.split('@')[0],
-        email,
-        phone: '',
-        role: 'customer',
-        authProvider: 'google',
-        avatarUrl: profile.picture || '/images/pro_avatar_sophia.jpg',
-        address: '',
-        city: defaultCountry ? defaultCountry.name : '',
-        countryCode: defaultCountry?.code,
-        currency: defaultCountry?.currency,
-        suspended: false,
-        walletBalanceCents: 0,
-        savedPaymentMethods: [],
-        walletTransactions: [],
-        createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
-        twoFactor: null,
-      };
-      store.users.push(newUser);
-      bumpStoreVersion();
-      void syncUserToSupabase(newUser);
-      user = newUser;
-    } else if (user.authProvider !== 'google') {
-      // Link the Google identity to the existing password account.
-      user.authProvider = user.authProvider ?? 'password';
-      user.avatarUrl = user.avatarUrl || profile.picture || '';
-      bumpStoreVersion();
+    const { data, error } = await supabaseAnon.auth.getUser(accessToken);
+    const authUser = data?.user;
+    if (error || !authUser?.email) {
+      return NextResponse.json({ error: 'Google sign-in could not be verified.' }, { status: 401 });
     }
 
-    return beginSessionOrChallenge(user);
+    // A user created with email/password keeps `app_metadata.provider = 'email'`
+    // after linking Google, so check every linked identity instead.
+    const appMetadata = (authUser.app_metadata ?? {}) as {
+      provider?: string;
+      providers?: string[];
+    };
+    const linkedProviders = new Set<string>();
+    if (appMetadata.provider) linkedProviders.add(appMetadata.provider);
+    for (const linked of appMetadata.providers ?? []) linkedProviders.add(linked);
+    for (const identity of authUser.identities ?? []) linkedProviders.add(identity.provider);
+
+    if (!linkedProviders.has('google')) {
+      return NextResponse.json(
+        { error: 'This session was not created with Google sign-in.' },
+        { status: 401 }
+      );
+    }
+
+    const metadata = (authUser.user_metadata ?? {}) as {
+      email_verified?: boolean;
+      full_name?: string;
+      name?: string;
+      avatar_url?: string;
+      picture?: string;
+    };
+    if (metadata.email_verified === false) {
+      return NextResponse.json(
+        { error: 'Your Google account email is not verified.' },
+        { status: 401 }
+      );
+    }
+
+    const resolved = resolveGoogleAccount({
+      email: authUser.email,
+      name: metadata.full_name ?? metadata.name,
+      picture: metadata.avatar_url ?? metadata.picture,
+    });
+    if ('response' in resolved) return resolved.response;
+
+    return beginSessionOrChallenge(resolved.user);
   }
 
   if (body.action === 'signup') {
@@ -692,8 +800,12 @@ export async function POST(request: Request) {
       avatarUrl: '/images/pro_avatar_sophia.jpg',
       address: body.address?.trim() || '',
       city: body.city?.trim() || '',
+      state: body.state?.trim() || '',
+      district: body.district?.trim() || '',
       countryCode,
       currency: pricing.currency,
+      emailVerified: false,
+      phoneVerified: false,
       suspended: false,
       walletBalanceCents: 0,
       savedPaymentMethods: [],

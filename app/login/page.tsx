@@ -2,12 +2,14 @@
 
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
 import { withLoading } from '@/lib/loading-bus';
-import { GOOGLE_CLIENT_ID, requestGoogleCredential } from '@/lib/google-identity';
+import { isSupabaseClientConfigured } from '@/lib/supabase.client';
+import { safeRedirectPath, startGoogleSignIn } from '@/lib/supabase-oauth';
+import { takePendingLoginChallenge } from '@/lib/login-challenge-store';
 import type { UserRole } from '@/lib/types';
 
 function GoogleGlyph({ className = 'size-4' }: { className?: string }) {
@@ -43,6 +45,7 @@ interface TwoFactorChallenge {
 
 function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshSession } = useAppSession();
 
   const [email, setEmail] = useState('');
@@ -61,6 +64,26 @@ function LoginContent() {
     const timer = setTimeout(() => setResendIn((value) => value - 1), 1000);
     return () => clearTimeout(timer);
   }, [resendIn]);
+
+  // Google sign-in finishes on /auth/callback; when a second factor is required
+  // the challenge is handed over here so the code can be entered.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const pending = takePendingLoginChallenge();
+      if (!pending) return;
+      setChallenge({
+        challengeId: pending.challengeId,
+        method: pending.method,
+        maskedEmail: pending.maskedEmail,
+        role: pending.role,
+        name: pending.name,
+      });
+      setOtp('');
+      setResendIn(60);
+      setNotice(pending.message ?? 'Enter your verification code.');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const finishLogin = async (role: UserRole) => {
     await refreshSession();
@@ -170,28 +193,18 @@ function LoginContent() {
   const handleGoogle = async () => {
     setError(null);
     setNotice(null);
-    if (!GOOGLE_CLIENT_ID) {
+    if (!isSupabaseClientConfigured()) {
       setError(
-        'Google sign-in is not configured yet. Add NEXT_PUBLIC_GOOGLE_CLIENT_ID to .env and restart the server.'
+        'Google sign-in is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env and restart the server.'
       );
       return;
     }
     setLoading(true);
     try {
-      const credential = await withLoading(() => requestGoogleCredential(GOOGLE_CLIENT_ID));
-      const res = await withLoading(() =>
-        fetch('/api/auth/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'google_login', credential }),
-        })
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Google sign-in failed.');
-      await handleAuthResponse(data);
+      // Full-page redirect inside this tab — no pop-up window is opened.
+      await withLoading(() => startGoogleSignIn(safeRedirectPath(searchParams.get('next'))));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
-    } finally {
       setLoading(false);
     }
   };
@@ -363,29 +376,7 @@ function LoginContent() {
           </>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 flex items-start gap-3">
-          {challenge ? (
-            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[#0E63B0]" />
-          ) : (
-            <Lock className="mt-0.5 size-4 shrink-0 text-[#0E63B0]" />
-          )}
-          <p className="text-xs leading-5 text-slate-600">
-            {challenge ? (
-              <>
-                <strong className="font-semibold text-[#0A1628]">Two-step authentication:</strong>{' '}
-                A second factor protects your account. Codes are single-use and time-limited.
-              </>
-            ) : (
-              <>
-                <strong className="font-semibold text-[#0A1628]">
-                  Role-Based Authentication:
-                </strong>{' '}
-                Customers can self-register. Professional and Admin accounts are securely
-                provisioned by administrators.
-              </>
-            )}
-          </p>
-        </div>
+       
 
         {!challenge && (
           <p className="text-center text-xs text-slate-500">

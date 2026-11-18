@@ -1,5 +1,6 @@
 import { sendTransactionalEmail } from './email.server';
 import { appendWhatsappLog, bumpStoreVersion, getStore } from './store.server';
+import { sendSms } from './sms.server';
 import {
   ensureAllMonthlyCommissionCharges,
   getCommissionTotals,
@@ -142,6 +143,7 @@ export async function notifyNextQueuedCustomer(
   estimatedWaitMinutes: number;
   emailSent: boolean;
   whatsappSent: boolean;
+  smsSent: boolean;
 }> {
   const store = getStore();
 
@@ -173,6 +175,7 @@ export async function notifyNextQueuedCustomer(
       estimatedWaitMinutes: 0,
       emailSent: false,
       whatsappSent: false,
+      smsSent: false,
     };
   }
 
@@ -183,6 +186,7 @@ export async function notifyNextQueuedCustomer(
 
   let emailSent = false;
   let whatsappSent = false;
+  let smsSent = false;
 
   if (store.settings.autoNotifyNextQueue) {
     if (store.settings.emailRemindersEnabled && nextBooking.customerEmail) {
@@ -204,6 +208,18 @@ export async function notifyNextQueuedCustomer(
       });
       whatsappSent = true;
     }
+
+    if (
+      store.settings.sms.enabled &&
+      store.settings.sms.notificationsEnabled &&
+      nextBooking.customerPhone
+    ) {
+      const result = await sendSms({
+        to: nextBooking.customerPhone,
+        text: `ReserveMe: you're next (#${nextBooking.queueOrder}) at ${provider.businessName} for ${nextBooking.serviceName}. ~${estimatedWaitMinutes} min wait.`,
+      });
+      smsSent = result.ok;
+    }
   }
 
   return {
@@ -212,5 +228,6 @@ export async function notifyNextQueuedCustomer(
     estimatedWaitMinutes,
     emailSent,
     whatsappSent,
+    smsSent,
   };
 }

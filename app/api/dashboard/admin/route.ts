@@ -4,6 +4,7 @@ import { generateTemporaryPassword } from '@/lib/auth-crypto.server';
 import { isEmailConfigured, sendBulkEmails, sendTransactionalEmail } from '@/lib/email.server';
 import { getSmtpPublicConfig, verifySmtpConnection } from '@/lib/mailer.server';
 import { sendCommissionReminders } from '@/lib/notifications.server';
+import { getSmsPublicConfig, sendSms } from '@/lib/sms.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus } from '@/lib/supabase.server';
 import {
   appendAuditLog,
@@ -44,12 +45,13 @@ async function getSessionActor(): Promise<UserAccount | null> {
   return user;
 }
 
-/** Platform settings safe to send to the browser (SMTP password removed). */
+/** Platform settings safe to send to the browser (SMTP password / SMS token removed). */
 function getPublicSettings() {
   const store = getStore();
   return {
     ...store.settings,
     smtp: { ...store.settings.smtp, password: '' },
+    sms: { ...store.settings.sms, authToken: '' },
   };
 }
 
@@ -141,6 +143,7 @@ export async function GET() {
       localAddresses: store.settings.localAddresses,
       settings: getPublicSettings(),
       smtpStatus: getSmtpPublicConfig(),
+      smsStatus: getSmsPublicConfig(),
       services: buildServicesSummary(),
       subscriptionPlans: store.subscriptionPlans,
       providerSubscriptions: store.providerSubscriptions,
@@ -187,6 +190,8 @@ export async function POST(request: Request) {
       | 'update_settings'
       | 'send_test_email'
       | 'update_smtp_settings'
+      | 'update_sms_settings'
+      | 'test_sms'
       | 'test_smtp_connection'
       | 'send_marketing_email'
       | 'admin_toggle_service'
@@ -282,6 +287,13 @@ export async function POST(request: Request) {
     smtpFromEmail?: string;
     smtpReplyTo?: string;
     smtpClearPassword?: boolean;
+    smsEnabled?: boolean;
+    smsAuthToken?: string;
+    smsClearToken?: boolean;
+    smsSenderName?: string;
+    smsOtpEnabled?: boolean;
+    smsNotificationsEnabled?: boolean;
+    smsTestTo?: string;
     marketingSubject?: string;
     marketingMessage?: string;
     marketingAudience?: 'customers' | 'professionals' | 'all';
@@ -725,6 +737,61 @@ export async function POST(request: Request) {
       smtpStatus,
       message,
     });
+  }
+
+  if (body.action === 'update_sms_settings') {
+    const previous = store.settings.sms;
+    store.settings.sms = {
+      enabled: body.smsEnabled !== undefined ? Boolean(body.smsEnabled) : previous.enabled,
+      provider: 'aakashsms',
+      authToken: body.smsClearToken
+        ? ''
+        : (body.smsAuthToken ?? '').trim() || previous.authToken,
+      senderName: (body.smsSenderName ?? previous.senderName ?? '').trim() || 'ReserveMe',
+      otpEnabled:
+        body.smsOtpEnabled !== undefined ? Boolean(body.smsOtpEnabled) : previous.otpEnabled,
+      notificationsEnabled:
+        body.smsNotificationsEnabled !== undefined
+          ? Boolean(body.smsNotificationsEnabled)
+          : previous.notificationsEnabled,
+    };
+
+    bumpStoreVersion();
+    const smsStatus = getSmsPublicConfig();
+    const message = store.settings.sms.enabled
+      ? smsStatus.configured
+        ? 'SMS settings saved. Aakash SMS is ready for OTP and notification SMS.'
+        : 'SMS enabled, but no Aakash SMS auth token is configured yet.'
+      : 'SMS disabled. No mobile OTP or notification SMS will be sent.';
+
+    audit(
+      actor,
+      request,
+      'update_sms_settings',
+      'settings',
+      'sms',
+      `Updated SMS configuration (enabled=${store.settings.sms.enabled}, otp=${store.settings.sms.otpEnabled}, notifications=${store.settings.sms.notificationsEnabled})`
+    );
+
+    return NextResponse.json({ settings: getPublicSettings(), smsStatus, message });
+  }
+
+  if (body.action === 'test_sms') {
+    const to = (body.smsTestTo ?? '').trim();
+    if (!to) {
+      return NextResponse.json({ error: 'Enter a mobile number for the test SMS.' }, { status: 400 });
+    }
+    const result = await sendSms({
+      to,
+      text: 'ReserveMe test SMS: your Aakash SMS gateway is configured correctly.',
+    });
+    if (result.ok) {
+      audit(actor, request, 'test_sms', 'sms', to, `Sent Aakash SMS test message to ${to}`);
+    }
+    return NextResponse.json(
+      { ...result, smsStatus: getSmsPublicConfig(), message: result.message },
+      { status: result.ok ? 200 : 502 }
+    );
   }
 
   if (body.action === 'test_smtp_connection') {

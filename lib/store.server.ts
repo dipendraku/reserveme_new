@@ -1272,6 +1272,14 @@ function createSeedStore(): ReserveStore {
       fromEmail: '',
       replyTo: '',
     },
+    sms: {
+      enabled: false,
+      provider: 'aakashsms',
+      authToken: '',
+      senderName: 'ReserveMe',
+      otpEnabled: true,
+      notificationsEnabled: true,
+    },
   };
 
   const defaultDemoHash = hashPassword('Reserve123!');
@@ -1611,6 +1619,10 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
         ...seed.settings.smtp,
         ...(parsed.settings?.smtp ?? {}),
       },
+      sms: {
+        ...seed.settings.sms,
+        ...(parsed.settings?.sms ?? {}),
+      },
       servedCountries,
       units: {
         ...seed.settings.units,
@@ -1641,6 +1653,9 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
           recoveryCodes: legacy.recoveryCodes ?? twoFactorSecrets[u.id]?.recoveryCodes,
         };
       }
+      // Seeded demo accounts ship pre-verified so the demo booking flow stays open;
+      // accounts created after this feature carry explicit verification flags.
+      const seeded = seed.users.some((demo) => demo.id === u.id);
       return {
         ...u,
         walletBalanceCents: u.walletBalanceCents ?? (u.role === 'customer' ? 5000 : 0),
@@ -1648,6 +1663,8 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
         walletTransactions: u.walletTransactions ?? [],
         countryCode: u.countryCode ?? 'US',
         currency: u.currency ?? 'USD',
+        emailVerified: typeof u.emailVerified === 'boolean' ? u.emailVerified : seeded,
+        phoneVerified: typeof u.phoneVerified === 'boolean' ? u.phoneVerified : seeded,
         twoFactor: legacy
           ? {
               enabled: Boolean(legacy.enabled),
@@ -1711,6 +1728,8 @@ export function getStore(): ReserveStore {
   } else if (
     !globalForStore.__reserveStore.settings.servedCountries ||
     !globalForStore.__reserveStore.settings.units ||
+    !globalForStore.__reserveStore.settings.smtp ||
+    !globalForStore.__reserveStore.settings.sms ||
     !globalForStore.__reserveStore.settings.twoFactorPolicy ||
     !globalForStore.__reserveStore.twoFactorSecrets ||
     !Array.isArray(globalForStore.__reserveStore.commissionConfigs) ||
