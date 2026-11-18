@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { Calendar, Clock, Globe, Images, MapPin, Phone, QrCode, Star } from 'lucide-react';
-import { BookingQrCard } from '@/components/qr-code';
+import { Calendar, Clock, Globe, Images, MapPin, Phone, PlayCircle, Star } from 'lucide-react';
+import { ProviderSharePanel } from '@/components/provider-share-panel';
+import { ShareProviderButton } from '@/components/share-provider';
 import { formatDuration, formatMoney } from '@/lib/format';
 import { getStore } from '@/lib/store.server';
 import { isCustomerVerified } from '@/lib/verification.server';
@@ -83,6 +84,8 @@ export default async function ProviderProfilePage({
 
   const currency = provider.currency || 'USD';
   const gallery = Array.isArray(provider.galleryImages) ? provider.galleryImages : [];
+  const videos = Array.isArray(provider.videos) ? provider.videos.filter(Boolean) : [];
+  const mapEnabled = store.settings.mapEnabled !== false;
 
   // Booking always requires a signed-in account with a verified email + mobile.
   const cookieStore = await cookies();
@@ -203,13 +206,22 @@ export default async function ProviderProfilePage({
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Link
-                href={`/find-pro?focus=${provider.id}`}
-                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
-              >
-                <MapPin className="size-3.5 text-[#0E63B0]" />
-                <span>Locate on Map</span>
-              </Link>
+              {mapEnabled && (
+                <Link
+                  href={`/find-pro?focus=${provider.id}`}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                >
+                  <MapPin className="size-3.5 text-[#0E63B0]" />
+                  <span>Locate on Map</span>
+                </Link>
+              )}
+              <ShareProviderButton
+                providerId={provider.id}
+                businessName={provider.businessName}
+                category={provider.category}
+                avatarUrl={provider.avatarUrl}
+                path={`/provider/${encodeURIComponent(provider.id)}`}
+              />
               {provider.bookingEnabled && (
                 <Link
                   href={bookingHref}
@@ -222,7 +234,15 @@ export default async function ProviderProfilePage({
             </div>
           </div>
 
-          <p className="mt-5 text-sm leading-6 text-slate-600">{provider.description}</p>
+          <div className="mt-5 space-y-3">
+            <h2 className="font-display text-base font-semibold text-[#0A1628]">
+              About {provider.businessName}
+            </h2>
+            <p className="whitespace-pre-line text-sm leading-6 text-slate-600">
+              {provider.description ||
+                'This specialist has not added a business description yet.'}
+            </p>
+          </div>
 
           <div className="mt-5 grid gap-3 border-t border-slate-100 pt-5 text-xs text-slate-600 sm:grid-cols-3">
             <span className="inline-flex items-center gap-2">
@@ -242,13 +262,14 @@ export default async function ProviderProfilePage({
           </div>
         </div>
 
-        {/* Scan-to-book QR — printed on counters, receipts and marketing material */}
-        <section className="mt-6 grid gap-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:grid-cols-[0.9fr_1.1fr]">
-          <BookingQrCard
-            path={`/provider/${encodeURIComponent(provider.id)}?src=qr`}
-            title={`Book ${provider.businessName} instantly`}
-            subtitle="Scan, sign in, verify once, then reserve."
-            fileName={`reserveme-${provider.id}-booking-qr`}
+        {/* Share the provider, or generate a booking QR on demand */}
+        <section className="mt-6 grid gap-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 lg:grid-cols-[0.95fr_1.05fr]">
+          <ProviderSharePanel
+            providerId={provider.id}
+            businessName={provider.businessName}
+            providerName={provider.name}
+            category={provider.category}
+            avatarUrl={provider.avatarUrl}
             details={[
               provider.businessName,
               provider.name,
@@ -259,8 +280,8 @@ export default async function ProviderProfilePage({
           />
           <div className="space-y-4">
             <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-[#0A1628]">
-              <QrCode className="size-4 text-[#0E63B0]" />
-              <span>Scan &amp; Book</span>
+              <Star className="size-4 text-[#0E63B0]" />
+              <span>Share &amp; Scan to Book</span>
             </h2>
             <ol className="space-y-3 text-sm text-slate-600">
               <li className="flex gap-3">
@@ -268,8 +289,9 @@ export default async function ProviderProfilePage({
                   1
                 </span>
                 <span>
-                  Scan the QR code with your phone camera. It opens this page with the studio
-                  details.
+                  Tap <strong className="font-semibold text-[#0A1628]">Share Provider</strong> to
+                  send this provider card (photo + link) to WhatsApp, Facebook, X, Telegram or
+                  email.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -277,8 +299,9 @@ export default async function ProviderProfilePage({
                   2
                 </span>
                 <span>
-                  Tap <strong className="font-semibold text-[#0A1628]">Book Appointment</strong> and
-                  sign in if prompted.
+                  Or tap{' '}
+                  <strong className="font-semibold text-[#0A1628]">Generate Shareable QR</strong> to
+                  print or show a code that opens this page.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -286,8 +309,8 @@ export default async function ProviderProfilePage({
                   3
                 </span>
                 <span>
-                  Verify your email and mobile once. Verified customers go straight to the booking
-                  page.
+                  Tap <strong className="font-semibold text-[#0A1628]">Book Appointment</strong>, then
+                  sign in and verify once. Verified customers go straight to the booking page.
                 </span>
               </li>
             </ol>
@@ -310,6 +333,40 @@ export default async function ProviderProfilePage({
             )}
           </div>
         </section>
+
+        {/* Video showcase — only rendered when the provider published videos */}
+        {videos.length > 0 && (
+          <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+            <div className="flex items-center justify-between">
+              <h2 className="inline-flex items-center gap-2 font-display text-lg font-semibold text-[#0A1628]">
+                <PlayCircle className="size-4 text-[#0E63B0]" />
+                <span>Service Video Showcase</span>
+              </h2>
+              <span className="font-mono text-xs text-slate-400">
+                {videos.length} video{videos.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="mt-4 grid gap-4 md:grid-cols-3">
+              {videos.map((video, index) => (
+                <div
+                  key={`${video}-${index}`}
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900"
+                >
+                  <video
+                    src={video}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="aspect-video w-full bg-black object-cover"
+                  />
+                  <p className="px-3 py-2 text-[11px] text-slate-300">
+                    {provider.businessName} · clip {index + 1}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Service Photo Gallery */}
         {gallery.length > 0 && (

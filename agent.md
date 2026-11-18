@@ -94,8 +94,10 @@ components/
   app-providers.tsx           Client session context (`useAppSession`)
   site-header.tsx             Global nav + account menu
   site-footer.tsx, brand-logo.tsx, share-button.tsx
-  find-pro-map.tsx            Google Map (@vis.gl/react-google-maps) + pro rail; OSM fallback
+  find-pro-map.tsx            Google Map (@vis.gl/react-google-maps) + pro rail (Google-only)
   qr-code.tsx                 QR renderer (authenticator) + BookingQrCard (copy/download link)
+  share-provider.tsx          Provider share card (Web Share API + social fallbacks)
+  provider-share-panel.tsx    Provider page "Generate Shareable QR" + share actions
   home/home-showcase.tsx      Home hero/search/workspace tabs/outcomes
   dashboard/workspace-shell.tsx  Shared dashboard sidebar + breadcrumb shell
 hooks/use-mobile.ts           `useIsMobile()` via useSyncExternalStore
@@ -260,7 +262,7 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | Route | Type | Notes |
 | --- | --- | --- |
 | `/` | Server → client `HomeShowcase` | Hero search, proof strip, featured pros, workspace tabs, outcomes; fetches `/api/professionals` after mount |
-| `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, Google Maps JS API via `@vis.gl/react-google-maps`; falls back to the OpenStreetMap embed when the key is missing or rejected) |
+| `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, Google Maps JS API via `@vis.gl/react-google-maps`). Google only — when the key is missing/rejected or an admin disables the map in Settings → Map Setup, only the directory list renders and every filter keeps working |
 | `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
@@ -326,6 +328,34 @@ leak them; `UserAccount.twoFactor` only carries `{ enabled, method, enabledAt }`
 renders the secret as a scannable QR (`components/qr-code.tsx`, rendered locally with `qrcode.react` — the
 secret never leaves the browser).
 
+### Provider profile media
+
+Professionals edit their public profile in the cockpit (Profile, GPS & Gallery):
+
+- **Avatar upload** — `POST /api/uploads` (multipart) stores the file under `.uploads/` and returns
+  `/api/media/<file>`; `update_avatar` writes it to `provider.avatarUrl`. It is used on cards, the map
+  pin, the share card and the QR card.
+- **About your business** — a long `description` field (`About <business>` section on `/provider/[id]`
+  with `whitespace-pre-line`).
+- **Video showcase** — up to three videos (`MAX_PROVIDER_VIDEOS`), added with `add_video` /
+  `remove_video`. The public "Service Video Showcase" section renders only when at least one video
+  exists.
+- **Address** — the Country → State → District → Landmark dropdowns are built from
+  `settings.localAddresses` (Admin → Settings → Local Addresses). The API rejects any value that is not
+  in that registry.
+
+`POST /api/uploads` accepts images (JPEG/PNG/WebP/GIF ≤ 5 MB) and videos (MP4/WebM/MOV ≤ 50 MB) for
+signed-in professionals and admins; files are streamed back by `GET /api/media/[file]`, which only
+serves plain file names from the upload directory.
+
+### Sharing providers
+
+`ShareProviderButton` uses the Web Share API with the provider avatar as a file when the platform
+supports it (`navigator.canShare({ files })`), falling back to a menu of WhatsApp / Facebook / X /
+Telegram / LinkedIn / email plus a copy-link action. The shared card is the business name, category
+and provider URL. On `/provider/[id]` the QR is no longer rendered up front — “Generate Shareable QR”
+reveals it on demand.
+
 ### Booking QR codes
 
 `BookingQrCard` (`components/qr-code.tsx`) renders a provider booking QR, its URL, copy/download actions and
@@ -333,7 +363,7 @@ provider contact lines. The encoded URL is always `/provider/<id>?src=qr`:
 
 | Where | Who | Notes |
 | --- | --- | --- |
-| `/provider/[id]` | Public | "Scan & Book" section with the QR plus a 3-step explainer |
+| `/provider/[id]` | Public | “Generate Shareable QR” button reveals the QR plus a 3-step explainer |
 | `/dashboard` → Profile, GPS & Gallery | Professional | Print-ready QR for counters/receipts |
 | `/admin` → Providers → **QR** | Admin | Per-provider modal with the same card |
 
@@ -390,7 +420,7 @@ Returns `{ user, walletBalanceCents, savedPaymentMethods, walletTransactions, me
 | `cancel_booking` | `bookingId` (sends cancellation email) |
 | `reschedule_booking` | `bookingId`, `date`, `time` (sends update email) |
 | `toggle_saved` | `providerId` |
-| `submit_review` | `bookingId`, `rating` (1–5), `comment` |
+| `submit_review` | `bookingId`, `rating` (1–5), `comment` — the booking must belong to the signed-in customer, be `completed`, and not already reviewed |
 | `update_profile` | `name`, `phone`, `address`, `city` |
 | `change_password` | `currentPassword`, `newPassword` (≥6) |
 | `add_payment_method` | `paymentType`, `label`, `last4`, `expiry`, `makeDefault` |
@@ -441,7 +471,7 @@ Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, profession
 | `add_category` / `remove_category` | `category` |
 | `add_local_address` | `country`, `state`, `district`, `landmark` (deduped) |
 | `remove_local_address` | `localAddressId` |
-| `update_settings` | `taxPercent`, `bookingLeadHours`, `emailRemindersEnabled`, `smsRemindersEnabled`, `whatsappEnabled`, `whatsappSenderNumber`, `autoNotifyNextQueue`, `autoApproveProviders`, `defaultCurrency`, `defaultPlatformFeeCents`, `maxGalleryImagesPerPro`, `availablePaymentMethods` |
+| `update_settings` | `taxPercent`, `bookingLeadHours`, `emailRemindersEnabled`, `smsRemindersEnabled`, `whatsappEnabled`, `whatsappSenderNumber`, `autoNotifyNextQueue`, `autoApproveProviders`, `mapEnabled`, `defaultCurrency`, `defaultPlatformFeeCents`, `maxGalleryImagesPerPro`, `availablePaymentMethods` |
 | `update_smtp_settings` | `smtpEnabled`, `smtpHost`, `smtpPort`, `smtpSecure`, `smtpUsername`, `smtpPassword`, `smtpFromName`, `smtpFromEmail`, `smtpReplyTo`, `smtpClearPassword` |
 | `update_sms_settings` | `smsEnabled`, `smsAuthToken`, `smsClearToken`, `smsSenderName`, `smsOtpEnabled`, `smsNotificationsEnabled` (Aakash SMS v4) |
 | `test_sms` | `smsTestTo` (10-digit Nepali mobile) → sends a test message through Aakash SMS v4 |
@@ -556,7 +586,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 16. **Google sign-in needs Supabase configuration.** Enable the Google provider in Supabase → Authentication → Providers (client ID + secret) and add `<origin>/auth/callback` to Authentication → URL Configuration → Redirect URLs. The button renders whenever the Supabase URL + anon key are set; a disabled provider or unlisted redirect URL surfaces a configuration error in the UI. The legacy `google_login` ID-token path additionally needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
 17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
 18. **Verification is required to book.** Customers must verify both email and mobile (`/verify`). Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified.
-19. **Google Maps needs billing.** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` must belong to a Cloud project with the Maps JavaScript API enabled **and billing turned on**. Without billing, Google renders a grey "This page can't load Google Maps correctly" overlay and no markers. `/api/maps/status` probes the key (cached 10 min) so `components/find-pro-map.tsx` automatically shows the OpenStreetMap embed plus a notice instead of a broken map.
+19. **Google Maps needs billing.** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` must belong to a Cloud project with the Maps JavaScript API enabled **and billing turned on**. Without billing Google renders a grey "This page can't load Google Maps correctly" overlay, so `/api/maps/status` probes the key (cached 10 min) and the map component shows an unavailable panel instead. There is no third-party map fallback — Google Maps is the only provider. Settings → Map Setup can hide map features entirely; search, filters, directory cards and booking are unaffected.
 
 ## 16. Validation checklist
 

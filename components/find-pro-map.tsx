@@ -34,11 +34,6 @@ interface Coordinates {
   lng: number;
 }
 
-function osmEmbedUrl(latitude: number, longitude: number): string {
-  const delta = 0.025;
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${longitude - delta}%2C${latitude - delta}%2C${longitude + delta}%2C${latitude + delta}&layer=mapnik&marker=${latitude}%2C${longitude}`;
-}
-
 function coordinatesOf(provider: ProfessionalProfile): Coordinates | null {
   if (typeof provider.latitude !== 'number' || typeof provider.longitude !== 'number') return null;
   return { lat: provider.latitude, lng: provider.longitude };
@@ -190,30 +185,17 @@ export function FindProMap({
             })}
           </Map>
         </APIProvider>
-      ) : mapsUnavailable ? (
-        <>
-          <iframe
-            key={`${resolvedCenter.lat},${resolvedCenter.lng}`}
-            title="OpenStreetMap showing nearby professionals"
-            src={osmEmbedUrl(resolvedCenter.lat, resolvedCenter.lng)}
-            className="absolute inset-0 h-full w-full border-0"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-          />
-          <p className="absolute bottom-16 left-3 z-10 max-w-xs rounded-lg border border-amber-200 bg-amber-50/95 px-3 py-2 text-[11px] text-amber-800">
-            Google Maps could not be loaded with the configured API key (billing or key
-            restrictions). Showing OpenStreetMap instead.
-          </p>
-        </>
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50 p-8 text-center">
           <MapPin className="size-6 text-[#0E63B0]" />
-          <p className="text-sm font-semibold text-[#0A1628]">Google Maps is not configured</p>
+          <p className="text-sm font-semibold text-[#0A1628]">Google Maps is unavailable</p>
           <p className="max-w-sm text-xs text-slate-500">
-            Add{' '}
-            <code className="rounded bg-white px-1 py-0.5">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code> to{' '}
-            <code className="rounded bg-white px-1 py-0.5">.env</code> and restart the server to show
-            the interactive specialists map.
+            {mapsUnavailable
+              ? 'The configured Google Maps key was rejected (billing or key restrictions). Enable billing for the Maps JavaScript API key, or contact the administrator.'
+              : 'Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to .env and restart the server to show the interactive specialists map.'}
+          </p>
+          <p className="max-w-sm text-[11px] text-slate-400">
+            Search, filters and the directory list keep working without the map.
           </p>
         </div>
       )}

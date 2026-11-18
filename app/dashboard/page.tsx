@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Briefcase,
   CalendarCheck2,
+  Camera,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -66,6 +67,8 @@ interface ProfessionalPayload {
   reviews: ReviewRecord[];
   categories: string[];
   localAddresses: LocalAddressEntry[];
+  mapEnabled: boolean;
+  maxVideos: number;
   /** Platform default currency — every dashboard figure is shown in this currency. */
   defaultCurrency: string;
   pricingConfig: {
@@ -159,6 +162,10 @@ export default function ProfessionalDashboardPage() {
   const [bizLng, setBizLng] = useState('');
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
+  const [bizDescription, setBizDescription] = useState('');
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [videoUploading, setVideoUploading] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
 
   const applyPayload = useCallback((data: ProfessionalPayload) => {
     setError(null);
@@ -166,6 +173,7 @@ export default function ProfessionalDashboardPage() {
     setHoursDraft(data.provider.weeklyHours);
     setBizName(data.provider.businessName);
     setBizTagline(data.provider.tagline);
+    setBizDescription(data.provider.description ?? '');
     setBizCategory(data.provider.category);
     setBizPhone(data.provider.phone);
     setBizAddress(data.provider.address);
@@ -246,6 +254,43 @@ export default function ProfessionalDashboardPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed.');
       return null;
+    }
+  };
+
+  const uploadFile = async (file: File): Promise<string> => {
+    const body = new FormData();
+    body.append('file', file);
+    const res = await fetch('/api/uploads', { method: 'POST', body });
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!res.ok || !data.url) throw new Error(data.error || 'Upload failed.');
+    return data.url;
+  };
+
+  const handleAvatarUpload = async (file: File | null) => {
+    if (!file) return;
+    setMediaError(null);
+    setAvatarUploading(true);
+    try {
+      const url = await uploadFile(file);
+      await runMutation({ action: 'update_avatar', avatarUrl: url }, 'Profile photo updated.');
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Unable to upload the photo.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleVideoUpload = async (file: File | null) => {
+    if (!file) return;
+    setMediaError(null);
+    setVideoUploading(true);
+    try {
+      const url = await uploadFile(file);
+      await runMutation({ action: 'add_video', videoUrl: url }, 'Showcase video added.');
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Unable to upload the video.');
+    } finally {
+      setVideoUploading(false);
     }
   };
 
@@ -1783,6 +1828,7 @@ export default function ProfessionalDashboardPage() {
                       action: 'update_profile',
                       businessName: bizName,
                       tagline: bizTagline,
+                      descriptionText: bizDescription,
                       category: bizCategory,
                       phone: bizPhone,
                       address: bizAddress,
@@ -1801,21 +1847,37 @@ export default function ProfessionalDashboardPage() {
                 className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
               >
                 <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
-                  <img
-                    src={payload.provider.avatarUrl}
-                    alt={payload.provider.name}
-                    referrerPolicy="no-referrer"
-                    className="size-16 rounded-full object-cover border-2 border-[#0E63B0]"
-                  />
+                  <div className="relative">
+                    <img
+                      src={payload.provider.avatarUrl}
+                      alt={payload.provider.name}
+                      referrerPolicy="no-referrer"
+                      className="size-16 rounded-full object-cover border-2 border-[#0E63B0]"
+                    />
+                    <label
+                      title="Upload profile photo"
+                      className="absolute -bottom-1 -right-1 inline-flex size-7 cursor-pointer items-center justify-center rounded-full bg-[#0E63B0] text-white shadow-md hover:bg-[#0A4A8A]"
+                    >
+                      <Camera className="size-3.5" />
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="sr-only"
+                        disabled={avatarUploading}
+                        onChange={(e) => void handleAvatarUpload(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  </div>
                   <div>
                     <h2 className="text-base font-semibold text-[#0A1628]">
                       Studio Profile, Local Address &amp; Live GPS Map Pin
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Your portrait appears on the map with a{' '}
-                      <span className="font-semibold text-emerald-700">Green dot</span> when accepting reservations or{' '}
-                      <span className="font-semibold text-red-700">Red dot</span> when paused.
+                      {avatarUploading
+                        ? 'Uploading profile photo…'
+                        : 'Upload a portrait (JPEG/PNG/WebP, up to 5 MB). It appears on your card, map pin and QR share card.'}
                     </p>
+                    {mediaError && <p className="mt-1 text-[11px] text-red-600">{mediaError}</p>}
                   </div>
                 </div>
 
@@ -1851,6 +1913,21 @@ export default function ProfessionalDashboardPage() {
                       onChange={(e) => setBizTagline(e.target.value)}
                       className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
                     />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      About Your Business
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={bizDescription}
+                      onChange={(e) => setBizDescription(e.target.value)}
+                      placeholder="Tell customers about your studio, experience, specialities and what to expect."
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Shown in full on your public provider page.
+                    </p>
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600">Street Address</label>
@@ -1890,6 +1967,12 @@ export default function ProfessionalDashboardPage() {
                   <p className="text-xs font-semibold text-slate-600 mb-2">
                     Cascading Local Address (Country → State → District → Landmark)
                   </p>
+                  {addrEntries.length === 0 ? (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      No locations configured yet. Ask the administrator to add entries in Settings →
+                      Local Addresses; the dropdowns below are populated from that registry.
+                    </p>
+                  ) : null}
                   <div className="grid gap-2.5 sm:grid-cols-4">
                     <select
                       value={bizCountry}
@@ -1955,47 +2038,56 @@ export default function ProfessionalDashboardPage() {
                 </div>
 
                 {/* Live GPS Location Capture */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-[#0A1628]">
-                        Map Coordinates
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Use device GPS to lock your exact storefront coordinates on the live map.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleGetCurrentLocation}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
-                    >
-                      <LocateFixed className="size-3.5" />
-                      <span>Get Current Location</span>
-                    </button>
+                {payload.mapEnabled === false ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+                    Map features are disabled by the administrator. Your address details are still
+                    saved and customers can find you through search and filters.
                   </div>
-                  {gpsStatus && <p className="text-xs font-medium text-[#0E63B0]">{gpsStatus}</p>}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500">Latitude</label>
-                      <input
-                        type="text"
-                        value={bizLat}
-                        onChange={(e) => setBizLat(e.target.value)}
-                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
-                      />
+                ) : (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[#0A1628]">Map Coordinates</p>
+                        <p className="text-[11px] text-slate-500">
+                          Use device GPS to lock your exact storefront coordinates on the live map.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleGetCurrentLocation}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                      >
+                        <LocateFixed className="size-3.5" />
+                        <span>Get Current Location</span>
+                      </button>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-500">Longitude</label>
-                      <input
-                        type="text"
-                        value={bizLng}
-                        onChange={(e) => setBizLng(e.target.value)}
-                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
-                      />
+                    {gpsStatus && <p className="text-xs font-medium text-[#0E63B0]">{gpsStatus}</p>}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500">
+                          Latitude
+                        </label>
+                        <input
+                          type="text"
+                          value={bizLat}
+                          onChange={(e) => setBizLat(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500">
+                          Longitude
+                        </label>
+                        <input
+                          type="text"
+                          value={bizLng}
+                          onChange={(e) => setBizLng(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <button
                   type="submit"
@@ -2004,6 +2096,70 @@ export default function ProfessionalDashboardPage() {
                   Save Profile &amp; Map Pin
                 </button>
               </form>
+
+              {/* Service Photo Gallery (Limited by Admin) */}
+              <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 self-start">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Video Showcase (max {payload.maxVideos ?? 3})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Upload up to {payload.maxVideos ?? 3} short videos. The showcase section is
+                      hidden on your public page until at least one video is published.
+                    </p>
+                  </div>
+                </div>
+
+                {(payload.provider.videos ?? []).length > 0 ? (
+                  <div className="grid gap-3">
+                    {(payload.provider.videos ?? []).map((video) => (
+                      <div
+                        key={video}
+                        className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+                      >
+                        <video src={video} controls preload="metadata" className="w-full" />
+                        <div className="flex items-center justify-between px-3 py-2">
+                          <span className="truncate font-mono text-[10px] text-slate-500">
+                            {video.split('/').pop()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runMutation(
+                                { action: 'remove_video', videoUrl: video },
+                                'Video removed.'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
+                          >
+                            <Trash2 className="size-3" />
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500">
+                    No videos uploaded yet.
+                  </p>
+                )}
+
+                {(payload.provider.videos ?? []).length < (payload.maxVideos ?? 3) && (
+                  <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50">
+                    <ImagePlus className="size-3.5" />
+                    <span>{videoUploading ? 'Uploading…' : 'Upload video'}</span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      className="sr-only"
+                      disabled={videoUploading}
+                      onChange={(e) => void handleVideoUpload(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                )}
+              </section>
 
               {/* Service Photo Gallery (Limited by Admin) */}
               <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 self-start">

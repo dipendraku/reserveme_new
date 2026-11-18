@@ -273,6 +273,7 @@ export async function POST(request: Request) {
     whatsappSenderNumber?: string;
     autoNotifyNextQueue?: boolean;
     autoApproveProviders?: boolean;
+    mapEnabled?: boolean;
     defaultCurrency?: string;
     defaultPlatformFeeCents?: number;
     maxGalleryImagesPerPro?: number;
@@ -1022,6 +1023,9 @@ export async function POST(request: Request) {
     }
     if (typeof body.autoApproveProviders === 'boolean') {
       store.settings.autoApproveProviders = body.autoApproveProviders;
+    }
+    if (typeof body.mapEnabled === 'boolean') {
+      store.settings.mapEnabled = body.mapEnabled;
     }
     if (body.defaultCurrency?.trim()) {
       const code = body.defaultCurrency.trim().toUpperCase();

@@ -122,6 +122,8 @@ export interface ProfessionalProfile {
   avatarUrl: string;
   coverUrl: string;
   galleryImages: string[];
+  /** Up to three showcase videos (MP4/WebM/MOV). Empty hides the section. */
+  videos?: string[];
   maxGalleryImages: number;
   phone: string;
   email: string;
@@ -360,6 +362,8 @@ export interface PlatformSettings {
   /** Two-step authentication policy (email OTP and/or authenticator app). */
   twoFactorPolicy: TwoFactorPolicy;
   localAddresses: LocalAddressEntry[];
+  /** Admin master switch for the specialists map. Search/filters keep working when off. */
+  mapEnabled: boolean;
   smtp: SmtpSettings;
   sms: SmsSettings;
   /** Markets this instance serves. Registration is restricted to enabled entries. */

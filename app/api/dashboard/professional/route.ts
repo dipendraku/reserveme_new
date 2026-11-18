@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { notifyNextQueuedCustomer } from '@/lib/notifications.server';
+import { MAX_PROVIDER_VIDEOS } from '@/lib/uploads.server';
 import {
   addServiceToProvider,
   appendAuditLog,
@@ -102,6 +103,8 @@ export async function GET() {
       reviews,
       categories: store.settings.categories,
       localAddresses: store.settings.localAddresses,
+      mapEnabled: store.settings.mapEnabled !== false,
+      maxVideos: MAX_PROVIDER_VIDEOS,
       defaultCurrency: store.settings.defaultCurrency,
       pricingConfig: {
         taxPercent: store.settings.taxPercent,
@@ -140,6 +143,9 @@ export async function POST(request: Request) {
       | 'update_hours'
       | 'add_gallery_image'
       | 'remove_gallery_image'
+      | 'update_avatar'
+      | 'add_video'
+      | 'remove_video'
       | 'update_profile'
       | 'request_commission_payment';
     bookingId?: string;
@@ -157,6 +163,8 @@ export async function POST(request: Request) {
     reply?: string;
     weeklyHours?: WeeklySlot[];
     imageUrl?: string;
+    avatarUrl?: string;
+    videoUrl?: string;
     businessName?: string;
     tagline?: string;
     descriptionText?: string;
@@ -516,18 +524,91 @@ export async function POST(request: Request) {
     });
   }
 
+  if (body.action === 'update_avatar') {
+    const avatarUrl = (body.avatarUrl ?? '').trim();
+    if (!avatarUrl) {
+      return NextResponse.json({ error: 'Upload an image first.' }, { status: 400 });
+    }
+    provider.avatarUrl = avatarUrl;
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({ avatarUrl: provider.avatarUrl, message: 'Profile photo updated.' });
+  }
+
+  if (body.action === 'add_video') {
+    const videoUrl = (body.videoUrl ?? '').trim();
+    if (!videoUrl) {
+      return NextResponse.json({ error: 'Upload a video first.' }, { status: 400 });
+    }
+    const current = Array.isArray(provider.videos) ? provider.videos : [];
+    if (current.length >= MAX_PROVIDER_VIDEOS) {
+      return NextResponse.json(
+        { error: `You can publish up to ${MAX_PROVIDER_VIDEOS} showcase videos.` },
+        { status: 400 }
+      );
+    }
+    if (!current.includes(videoUrl)) {
+      provider.videos = [...current, videoUrl];
+      bumpStoreVersion();
+      void syncProfessionalToSupabase(provider);
+    }
+    return NextResponse.json({
+      videos: provider.videos,
+      message: `Video added (${provider.videos?.length ?? 0}/${MAX_PROVIDER_VIDEOS}).`,
+    });
+  }
+
+  if (body.action === 'remove_video' && body.videoUrl) {
+    provider.videos = (provider.videos ?? []).filter((video) => video !== body.videoUrl);
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({ videos: provider.videos, message: 'Video removed.' });
+  }
+
   if (body.action === 'update_profile') {
     if (body.businessName?.trim()) provider.businessName = body.businessName.trim();
     if (body.tagline !== undefined) provider.tagline = body.tagline.trim();
     if (body.descriptionText !== undefined) provider.description = body.descriptionText.trim();
+    if (body.avatarUrl?.trim()) provider.avatarUrl = body.avatarUrl.trim();
     if (body.category?.trim()) provider.category = body.category.trim();
     if (body.phone?.trim()) provider.phone = body.phone.trim();
     if (body.address?.trim()) provider.address = body.address.trim();
-    if (body.country?.trim()) provider.country = body.country.trim();
-    if (body.state?.trim()) provider.state = body.state.trim();
-    if (body.district?.trim()) {
-      provider.district = body.district.trim();
-      provider.city = body.district.trim();
+    // Address levels must come from the administrator's Local Address registry.
+    const registry = store.settings.localAddresses ?? [];
+    const country = (body.country ?? '').trim();
+    const state = (body.state ?? '').trim();
+    const district = (body.district ?? '').trim();
+    if (country && country !== provider.country) {
+      if (!registry.some((entry) => entry.country === country)) {
+        return NextResponse.json(
+          { error: 'Choose a country from the administrator’s Local Address list.' },
+          { status: 400 }
+        );
+      }
+      provider.country = country;
+    }
+    if (state && state !== provider.state) {
+      if (!registry.some((entry) => entry.country === country && entry.state === state)) {
+        return NextResponse.json(
+          { error: 'Choose a state that belongs to the selected country.' },
+          { status: 400 }
+        );
+      }
+      provider.state = state;
+    }
+    if (district && district !== provider.district) {
+      if (
+        !registry.some(
+          (entry) => entry.country === country && entry.state === state && entry.district === district
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'Choose a district that belongs to the selected state.' },
+          { status: 400 }
+        );
+      }
+      provider.district = district;
+      provider.city = district;
     }
     if (body.landmark?.trim()) {
       provider.landmark = body.landmark.trim();

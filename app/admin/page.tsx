@@ -276,7 +276,7 @@ export default function AdminDashboardPage() {
 
   // Settings sub-tabs & served-country drafts
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms'
+    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms' | 'map'
   >('fees');
   const [newCountryCode, setNewCountryCode] = useState('');
   const [newCountryName, setNewCountryName] = useState('');
@@ -3963,6 +3963,7 @@ export default function AdminDashboardPage() {
                   { id: 'locations' as const, label: 'Local Addresses', icon: MapPin },
                   { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
                   { id: 'sms' as const, label: 'SMS & OTP', icon: MessageCircle },
+                  { id: 'map' as const, label: 'Map Setup', icon: MapPin },
                 ].map((sub) => {
                   const Icon = sub.icon;
                   const active = settingsSubTab === sub.id;
@@ -4669,6 +4670,74 @@ export default function AdminDashboardPage() {
                     </table>
                   </div>
                 </section>
+              )}
+
+              {settingsSubTab === 'map' && (
+                <div className="max-w-4xl space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                          <MapPin className="size-4 text-[#0E63B0]" />
+                          <span>Map Setup</span>
+                        </h2>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          The specialists map runs exclusively on Google Maps
+                          (<code className="rounded bg-slate-100 px-1">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code>).
+                          Turning it off hides the map, map pins and “Locate on Map” links — search,
+                          filters, directory cards and booking keep working.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          payload.settings.mapEnabled !== false
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {payload.settings.mapEnabled !== false ? 'Map enabled' : 'Map disabled'}
+                      </span>
+                    </div>
+
+                    <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={payload.settings.mapEnabled !== false}
+                        onChange={(e) =>
+                          void runAdminMutation(
+                            { action: 'update_settings', mapEnabled: e.target.checked },
+                            e.target.checked
+                              ? 'Map features enabled.'
+                              : 'Map features disabled. Search and filters remain available.'
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#0A1628]">
+                          Enable Google Maps for the marketplace
+                        </strong>
+                        <span className="mt-0.5 block text-slate-500">
+                          Applies immediately to the public map, provider pages and the professional
+                          cockpit GPS panel.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
+                      <div>
+                        <p className="text-slate-400">Provider</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">Google Maps only</p>
+                      </div>
+                      <div>
+                        <p className="text-slate-400">Key configured</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">
+                          {process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ? 'Yes' : 'Not set'}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                </div>
               )}
 
               {settingsSubTab === 'sms' && (

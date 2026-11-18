@@ -34,6 +34,7 @@ function FindProContent() {
   const [landmarkFilter, setLandmarkFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'rating' | 'distance' | 'price_asc'>('rating');
   const [viewMode, setViewMode] = useState<'split' | 'list'>('split');
+  const [mapEnabled, setMapEnabled] = useState(true);
 
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -124,6 +125,7 @@ function FindProContent() {
       categories: string[];
       localAddresses?: LocalAddressEntry[];
       distanceUnit?: 'km' | 'mi';
+      mapEnabled?: boolean;
     }>(requestUrl, { signal: controller.signal })
       .then(({ data }) => {
         setError(null);
@@ -132,6 +134,10 @@ function FindProContent() {
         if (Array.isArray(data.localAddresses)) setLocalAddresses(data.localAddresses);
         if (data.distanceUnit === 'km' || data.distanceUnit === 'mi') {
           setDistanceUnit(data.distanceUnit);
+        }
+        if (typeof data.mapEnabled === 'boolean') {
+          setMapEnabled(data.mapEnabled);
+          if (!data.mapEnabled) setViewMode('list');
         }
         setLoadedUrl(requestUrl);
       })
@@ -203,29 +209,31 @@ function FindProContent() {
             </button>
 
             <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
-              <button
-                type="button"
-                onClick={() => setViewMode('split')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'split'
-                    ? 'bg-white text-[#0A1628] shadow-xs'
-                    : 'text-slate-600 hover:text-[#0A1628]'
-                }`}
-              >
-                <MapIcon className="size-3.5" />
-                <span>Map &amp; List</span>
-              </button>
+              {mapEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('split')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    viewMode === 'split'
+                      ? 'bg-white text-[#0A1628] shadow-xs'
+                      : 'text-slate-600 hover:text-[#0A1628]'
+                  }`}
+                >
+                  <MapIcon className="size-3.5" />
+                  <span>Map &amp; List</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  viewMode === 'list'
+                  viewMode === 'list' || !mapEnabled
                     ? 'bg-white text-[#0A1628] shadow-xs'
                     : 'text-slate-600 hover:text-[#0A1628]'
                 }`}
               >
                 <List className="size-3.5" />
-                <span>Directory Only</span>
+                <span>{mapEnabled ? 'Directory Only' : 'Directory'}</span>
               </button>
             </div>
           </div>
@@ -522,8 +530,8 @@ function FindProContent() {
             )}
           </div>
 
-          {/* Google Maps viewport */}
-          {viewMode === 'split' && (
+          {/* Google Maps viewport (hidden when the admin disables map features) */}
+          {mapEnabled && viewMode === 'split' && (
             <div className="relative h-[540px] lg:h-[620px]">
               <FindProMap
                 providers={professionals}

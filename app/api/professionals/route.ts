@@ -118,6 +118,7 @@ export async function GET(request: Request) {
       distanceUnit,
       localAddresses: store.settings.localAddresses,
       defaultCurrency: store.settings.defaultCurrency,
+      mapEnabled: store.settings.mapEnabled !== false,
       total: items.length,
       meta: {
         queryMs: elapsedMs,

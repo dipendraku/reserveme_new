@@ -1255,6 +1255,7 @@ function createSeedStore(): ReserveStore {
       requireFor: { admin: false, professional: false, customer: false },
     },
     localAddresses: DEFAULT_LOCAL_ADDRESSES,
+    mapEnabled: true,
     servedCountries: DEFAULT_SERVED_COUNTRIES.map((country) => ({ ...country })),
     units: {
       distanceUnit: 'km',
@@ -1680,6 +1681,7 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
       platformFeeCents: p.platformFeeCents ?? 500,
       maxGalleryImages: p.maxGalleryImages ?? 6,
       galleryImages: p.galleryImages ?? [p.coverUrl],
+      videos: Array.isArray(p.videos) ? p.videos.filter(Boolean) : [],
       averageWaitMinutes: p.averageWaitMinutes ?? 10,
       country: p.country ?? 'United States',
       state: p.state ?? 'California',

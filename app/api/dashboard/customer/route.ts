@@ -174,6 +174,28 @@ export async function POST(request: Request) {
   if (body.action === 'submit_review' && body.bookingId) {
     const booking = store.bookings.find((b) => b.id === body.bookingId);
     if (!booking) return NextResponse.json({ error: 'Booking not found.' }, { status: 404 });
+    // Only the customer who actually booked this service may review the provider.
+    const ownsBooking =
+      booking.customerId === user.id ||
+      booking.customerEmail.toLowerCase() === user.email.toLowerCase();
+    if (!ownsBooking) {
+      return NextResponse.json(
+        { error: 'You can only review providers you have booked.' },
+        { status: 403 }
+      );
+    }
+    if (booking.status !== 'completed') {
+      return NextResponse.json(
+        { error: 'You can review a provider once the appointment is completed.' },
+        { status: 400 }
+      );
+    }
+    if (store.reviews.some((review) => review.bookingId === booking.id)) {
+      return NextResponse.json(
+        { error: 'You have already reviewed this appointment.' },
+        { status: 409 }
+      );
+    }
     const rating = Math.min(5, Math.max(1, Number(body.rating ?? 5)));
     const review: ReviewRecord = {
       id: `rev-${Date.now().toString(36)}`,
