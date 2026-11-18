@@ -42,8 +42,19 @@ cp .env.example .env
 or set them at runtime from the sign-in screen → **API connection settings** (handy for
 device testing and switching between staging and production).
 
-> Dev servers: the Android emulator reaches the host at `http://10.0.2.2:3000`; a physical
-> device needs your machine's LAN address (for example `http://192.168.1.20:3000`).
+### Local dev on a phone (Expo Go)
+
+Your Wi-Fi address changes with DHCP, so let the helper rewrite `.env` for you — it keeps
+the key and swaps in the current LAN address:
+
+```bash
+npm run env:lan      # -> mobile/.env  ORIGIN=http://192.168.x.x:3000
+npx expo start --clear
+```
+
+`EXPO_PUBLIC_*` values are baked in when Metro starts, so always use `--clear` after editing
+`.env`. The Android emulator reaches the host at `http://10.0.2.2:3000`; the iOS simulator
+can use `http://localhost:3000`.
 
 ## 2. Run it
 
@@ -103,10 +114,10 @@ Rules that keep the app consistent with the API:
 
 The app names the exact origin it tried. Check those three things in order:
 
-1. **Wrong origin.** On a physical device `localhost` points at the phone itself. Use the
-   computer's Wi-Fi IPv4 address (`ipconfig`) in `.env`, e.g.
-   `EXPO_PUBLIC_API_ORIGIN=http://192.168.1.20:3000`, or set it in the app under
-   **API connection settings**.
+1. **Wrong origin.** On a physical device `localhost` points at the phone itself. Run
+   `npm run env:lan` to write the computer's current Wi-Fi IPv4 address into `.env`, or set
+   it live in the app under **API connection settings**. Wi-Fi addresses change with DHCP —
+   re-run the helper whenever you switch networks.
 2. **Firewall.** Windows blocks inbound connections to Node by default. In an *elevated*
    PowerShell:
    ```powershell

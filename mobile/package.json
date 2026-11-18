@@ -8,6 +8,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "env:lan": "node scripts/set-env-lan.mjs",
     "typecheck": "tsc --noEmit",
     "export": "expo export --platform android"
   },
