@@ -207,6 +207,11 @@ export function WebAuthSheet({
                 return true;
               }}
               onNavigationStateChange={(state) => {
+                const remapped = remapLoopbackUrl(state.url, origin);
+                if (remapped && remapped !== uri) {
+                  goTo(remapped);
+                  return;
+                }
                 if (!state.loading) handleUrl(state.url);
               }}
               onLoadEnd={() => setLoading(false)}
