@@ -220,12 +220,56 @@ Query: `date` (`YYYY-MM-DD`, default tomorrow), `serviceId`.
   "reviews": [
     { "id": "rev-1", "customerName": "Maya Lin", "rating": 5, "comment": "…", "reply": "…", "serviceName": "…", "createdAt": "2026-11-08T14:20:00Z" }
   ],
-  "mapEnabled": true
+  "mapEnabled": true,
+  "contact": {
+    "directionsUrl": "https://www.google.com/maps/dir/?api=1&destination=37.7867,-122.4398&travelmode=driving",
+    "whatsAppUrl": "https://wa.me/14155550218?text=Hi%20Kinetix…"
+  }
 }
 ```
 
+`contact` is built server-side: directions use the provider's latitude/longitude (falling
+back to the street address) and the WhatsApp link is normalized to an international number
+using the served country's dial code. Open them with the system browser/maps — never build
+the URLs in the app.
+
 Re-fetch this endpoint whenever the user changes `date` or `serviceId`; slot lists are
 computed against live bookings.
+
+---
+
+### 3.5a `PATCH /me` *(user token)*
+
+```json
+{ "name": "Maya Lin", "phone": "+9779812345678", "address": "…", "city": "…", "state": "…", "district": "…", "avatarUrl": "/api/media/abc.png" }
+```
+
+Only the supplied fields change. Changing `phone` resets `phoneVerified` (and clears any
+pending code), exactly like the website. Returns `{ user, verification, message }`.
+
+### 3.5b `POST /me/avatar` *(user token, multipart)*
+
+`file` = JPEG/PNG/WebP/GIF up to 5 MB. Sets `user.avatarUrl` and returns
+`{ avatarUrl, user, message }`. `415` for other types, `413` when too large.
+
+### 3.5c `POST /me/password` *(user token)*
+
+```json
+{ "currentPassword": "old", "newPassword": "new-secret" }
+```
+
+`400` when the new password is shorter than 6 characters, `401` when the current password
+is wrong. Accounts created with Google have no password yet, so `currentPassword` may be
+blank for the first change.
+
+### 3.5d `POST | PATCH | DELETE /me/payment-methods` *(user token)*
+
+- `POST { label, paymentType?, last4?, expiry?, makeDefault? }` → `{ savedPaymentMethods, message }`
+  (`paymentType`: `card` \| `wallet` \| `upi` \| `bank` \| `apple_pay`). The first method is
+  automatically the default.
+- `PATCH { methodId }` → marks that method as the default.
+- `DELETE ?methodId=` → removes it; if the default was removed the first remaining method
+  becomes the default.
 
 ---
 
@@ -282,11 +326,17 @@ The API is designed for **one app, three roles** — the role comes from the log
 response and `/me`.
 
 ### Customer
-- Discover / search / filter providers, open a profile with reviews and videos.
+- Discover / search / filter providers, open a profile with reviews and videos, a free
+  OpenStreetMap map, **Get Direction** (Google Maps deep link) and **Chat with Provider**
+  (WhatsApp).
 - Live queue counts and average wait times.
 - Book, list and cancel appointments; wallet balance and payment methods.
 - Email + mobile verification state (block booking until the admin's policy is met).
 - Share a provider (link + avatar) and open a scan-to-book QR in the app.
+- Center bottom-tab **QR scanner**: scanning a provider's printed QR
+  (`…/provider/<id>?src=qr`) opens that provider page directly in the app.
+- Profile tab edits the account in place: details + avatar (`PATCH /me`, `POST /me/avatar`),
+  password (`POST /me/password`) and payment methods (`/me/payment-methods`).
 
 ### Professional
 - `/me` returns `providerId`; use it to deep-link to the web cockpit for editing

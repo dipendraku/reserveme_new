@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { Calendar, Clock, Globe, Images, MapPin, MessageCircle, Navigation, Phone, PlayCircle, Star } from 'lucide-react';
 import { ProviderSharePanel } from '@/components/provider-share-panel';
 import { ShareProviderButton } from '@/components/share-provider';
-import { googleMapsDirectionsUrl, whatsAppChatUrl } from '@/lib/contact-links';
+import { googleMapsDirectionsUrl, providerContactLinks } from '@/lib/contact-links';
 import { formatDuration, formatMoney } from '@/lib/format';
 import { getStore } from '@/lib/store.server';
 import { isCustomerVerified } from '@/lib/verification.server';
@@ -90,19 +90,10 @@ export default async function ProviderProfilePage({
 
   // "Get direction" + WhatsApp use the coordinates and phone the provider keeps
   // in its own profile, so they work even when the on-site map is switched off.
-  const directionsUrl = googleMapsDirectionsUrl({
-    latitude: provider.latitude,
-    longitude: provider.longitude,
-    label: [provider.address, provider.landmark, provider.city].filter(Boolean).join(', '),
-  });
-  const providerDialCode =
-    store.settings.servedCountries?.find(
-      (country) => country.name === provider.country || country.code === provider.country
-    )?.dialCode ?? '';
-  const whatsAppUrl = whatsAppChatUrl(provider.phone, {
-    dialCode: providerDialCode,
-    message: `Hi ${provider.businessName}, I found you on ReserveMe and would like to ask about your services.`,
-  });
+  const { directionsUrl, whatsAppUrl } = providerContactLinks(
+    provider,
+    store.settings.servedCountries
+  );
 
   // Booking requires a signed-in account that satisfies the verification policy.
   const cookieStore = await cookies();

@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState } from '@/components/feedback';
+import { OsmMap } from '@/components/osm-map';
 import { Avatar, Rating } from '@/components/rating';
 import { Badge, Button, Card, SectionHeader } from '@/components/ui';
 import { assetUrl } from '@/lib/api/client';
@@ -73,6 +74,13 @@ export default function ProviderDetailScreen() {
   const gallery = (provider.galleryImages ?? []).map((image) => assetUrl(image)).filter(Boolean) as string[];
   const videos = provider.videos ?? [];
   const canBook = provider.bookingEnabled;
+  const hasCoordinates =
+    Number.isFinite(provider.latitude) &&
+    Number.isFinite(provider.longitude) &&
+    !(provider.latitude === 0 && provider.longitude === 0);
+  const directionsUrl = data.contact?.directionsUrl ?? '';
+  const whatsAppUrl = data.contact?.whatsAppUrl ?? '';
+  const mapEnabled = data.mapEnabled !== false;
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom', 'left', 'right']}>
@@ -127,7 +135,70 @@ export default function ProviderDetailScreen() {
               <Info icon="users" text={`${provider.queueCount} currently in queue`} />
               {provider.phone ? <Info icon="phone" text={provider.phone} /> : null}
             </View>
+
+            {directionsUrl || whatsAppUrl ? (
+              <View style={styles.contactRow}>
+                {directionsUrl ? (
+                  <Pressable
+                    onPress={() => void Linking.openURL(directionsUrl)}
+                    style={({ pressed }) => [styles.contactButton, pressed && styles.contactPressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Get direction to the provider"
+                  >
+                    <Feather name="navigation" size={14} color={colors.blue} />
+                    <Text style={styles.contactLabel}>Get Direction</Text>
+                  </Pressable>
+                ) : null}
+                {whatsAppUrl ? (
+                  <Pressable
+                    onPress={() => void Linking.openURL(whatsAppUrl)}
+                    style={({ pressed }) => [
+                      styles.contactButton,
+                      styles.contactButtonWhatsApp,
+                      pressed && styles.contactPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Chat with the provider on WhatsApp"
+                  >
+                    <Feather name="message-circle" size={14} color={colors.success} />
+                    <Text style={[styles.contactLabel, styles.contactLabelWhatsApp]}>
+                      Chat with Provider
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
           </Card>
+
+          {mapEnabled ? (
+            hasCoordinates ? (
+              <Card style={styles.card}>
+                <SectionHeader title="Location" subtitle={provider.address || undefined} />
+                <OsmMap
+                  latitude={provider.latitude}
+                  longitude={provider.longitude}
+                  label={provider.businessName}
+                  onOpenDirections={
+                    directionsUrl ? () => void Linking.openURL(directionsUrl) : undefined
+                  }
+                />
+              </Card>
+            ) : (
+              <Card style={styles.mapCard}>
+                <Feather name="map-pin" size={14} color={colors.muted} />
+                <Text style={styles.mapText}>
+                  This provider has not pinned a map location yet. Use the address above.
+                </Text>
+              </Card>
+            )
+          ) : (
+            <Card style={styles.mapCard}>
+              <Feather name="map" size={14} color={colors.muted} />
+              <Text style={styles.mapText}>
+                Map view is disabled by the administrator. Use the address above to find the studio.
+              </Text>
+            </Card>
+          )}
 
           {provider.description ? (
             <Card style={styles.card}>
@@ -291,15 +362,6 @@ export default function ProviderDetailScreen() {
               <Text style={styles.muted}>No reviews yet — be the first to book and rate.</Text>
             ) : null}
           </Card>
-
-          {data.mapEnabled === false ? (
-            <Card style={styles.mapCard}>
-              <Feather name="map" size={14} color={colors.muted} />
-              <Text style={styles.mapText}>
-                Map view is disabled by the administrator. Use the address above to find the studio.
-              </Text>
-            </Card>
-          ) : null}
         </View>
       </ScrollView>
 
@@ -369,6 +431,26 @@ const styles = StyleSheet.create({
   infoGrid: { gap: 6 },
   infoRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
   infoText: { ...typography.micro, color: colors.body, flex: 1, fontWeight: '500' },
+  contactRow: { flexDirection: 'row', gap: spacing.sm },
+  contactButton: {
+    flex: 1,
+    height: 40,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  contactButtonWhatsApp: {
+    borderColor: '#BBF7D0',
+    backgroundColor: colors.tealSoft,
+  },
+  contactPressed: { opacity: 0.85 },
+  contactLabel: { ...typography.micro, color: colors.navy, fontWeight: '700', fontSize: 11.5 },
+  contactLabelWhatsApp: { color: colors.success },
   card: { gap: spacing.md },
   about: { ...typography.caption, color: colors.body, lineHeight: 20 },
   serviceRow: {

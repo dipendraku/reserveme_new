@@ -6,6 +6,11 @@ import type {
   HealthResponse,
   LoginResponse,
   MeResponse,
+  MobileUser,
+  NewPaymentMethodPayload,
+  PaymentMethodsResponse,
+  ProfileUpdatePayload,
+  ProfileUpdateResponse,
   ProviderDetailResponse,
   ProviderFilters,
   ProvidersResponse,
@@ -91,6 +96,8 @@ export function webUrl(path: string): string {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** Multipart body — sent as-is so the platform sets the boundary header. */
+  form?: FormData;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
 }
@@ -105,13 +112,14 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, query, signal } = options;
+  const { method = 'GET', body, form, query, signal } = options;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
     'x-api-key': credentials.apiKey,
   };
+  // A multipart body must keep the boundary header the platform generates.
+  if (!form) headers['Content-Type'] = 'application/json';
   if (credentials.token) headers.Authorization = `Bearer ${credentials.token}`;
 
   let response: Response;
@@ -119,7 +127,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     response = await fetch(buildUrl(path, query), {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
       signal,
     });
   } catch {
@@ -157,6 +165,41 @@ export const api = {
     request<LoginResponse>('/auth/login', { method: 'POST', body: { email, password } }),
 
   me: () => request<MeResponse>('/me'),
+
+  updateProfile: (payload: ProfileUpdatePayload) =>
+    request<ProfileUpdateResponse>('/me', { method: 'PATCH', body: payload }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ message: string }>('/me/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    }),
+
+  /** Multipart upload so a phone photo can become the profile picture. */
+  uploadAvatar: (file: { uri: string; name: string; type: string }) => {
+    const form = new FormData();
+    // React Native accepts this file shape for multipart parts.
+    form.append('file', file as unknown as Blob);
+    return request<{ avatarUrl: string; user: MobileUser; message: string }>('/me/avatar', {
+      method: 'POST',
+      form,
+    });
+  },
+
+  addPaymentMethod: (payload: NewPaymentMethodPayload) =>
+    request<PaymentMethodsResponse>('/me/payment-methods', { method: 'POST', body: payload }),
+
+  setDefaultPaymentMethod: (methodId: string) =>
+    request<PaymentMethodsResponse>('/me/payment-methods', {
+      method: 'PATCH',
+      body: { methodId },
+    }),
+
+  removePaymentMethod: (methodId: string) =>
+    request<PaymentMethodsResponse>('/me/payment-methods', {
+      method: 'DELETE',
+      query: { methodId },
+    }),
 
   providers: (filters: ProviderFilters) =>
     request<ProvidersResponse>('/providers', {

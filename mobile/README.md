@@ -123,6 +123,38 @@ services") with live counts, category tiles with icons, the customer's next appo
 (service, studio, date/time, queue position, total), sort + verified/bookable filters, a
 "Featured near you" rail of compact cards, then the full specialist list.
 
+## 3.2 Provider page
+
+- **Get Direction** opens Google Maps directions built from the provider's latitude/longitude
+  (server-computed `contact.directionsUrl`), **Chat with Provider** opens a WhatsApp chat with
+  the provider's international number (`contact.whatsAppUrl`). Both stay available when the
+  admin switches the on-site map off.
+- **Location** renders a **free OpenStreetMap** map (Leaflet + OSM tiles inside a WebView) —
+  no Google key, no billing, and it keeps working on devices without the Maps SDK. "Open in
+  Maps" still hands off to the installed maps app.
+
+## 3.3 QR scanner
+
+The raised center button in the bottom tab bar opens the scanner (`expo-camera`, QR only).
+Scanning the QR a provider prints from the web console (`…/provider/<id>?src=qr`) opens that
+provider's page inside the app, ready to book. Unknown QR codes are rejected with a message
+instead of navigating. Camera permission is requested on first use; the web preview shows a
+"needs the phone" notice.
+
+## 3.4 Profile tab
+
+Everything is editable in the app — no website round trip:
+
+| Action | Endpoint |
+| --- | --- |
+| Edit name, phone, address, city/state/district | `PATCH /me` (changing the phone clears its verification) |
+| Profile photo | `POST /me/avatar` (multipart, ≤5 MB) |
+| Change password | `POST /me/password` (blank current password for Google-only accounts) |
+| Payment methods | `POST`/`PATCH`/`DELETE /me/payment-methods` |
+
+The API connection editor still lives one tap away under **App & web → API connection
+settings**, so a build can be re-pointed at another deployment without a rebuild.
+
 ## 4. Demo accounts
 
 Password for every seeded account: `Reserve123!`

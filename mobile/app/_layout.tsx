@@ -49,6 +49,9 @@ function StackNavigator() {
       <Stack.Screen name="(auth)" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="provider/[id]" options={{ title: 'Provider', headerBackTitle: 'Back' }} />
+      <Stack.Screen name="profile-edit" options={{ title: 'Edit profile' }} />
+      <Stack.Screen name="change-password" options={{ title: 'Change password' }} />
+      <Stack.Screen name="payment-methods" options={{ title: 'Payment methods' }} />
       <Stack.Screen name="book" options={{ title: 'Confirm booking', presentation: 'modal' }} />
       <Stack.Screen name="connection" options={{ title: 'API connection', presentation: 'modal' }} />
       <Stack.Screen name="+not-found" options={{ title: 'Not found' }} />

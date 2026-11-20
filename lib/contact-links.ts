@@ -55,3 +55,60 @@ export function whatsAppChatUrl(
   const text = (options.message ?? '').trim();
   return `https://wa.me/${number}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 }
+
+interface DialCodeSource {
+  code: string;
+  name: string;
+  dialCode: string;
+}
+
+/**
+ * Dial code for a provider's country. Providers store the country *name*, so
+ * match on either the name or the ISO code — and never guess: an unknown country
+ * returns an empty string so no wrong number is generated.
+ */
+export function resolveDialCode(
+  providerCountry: string | null | undefined,
+  countries: DialCodeSource[] | null | undefined
+): string {
+  const country = (providerCountry ?? '').trim();
+  if (!country || !countries?.length) return '';
+  const match = countries.find(
+    (entry) =>
+      entry.name.toLowerCase() === country.toLowerCase() ||
+      entry.code.toLowerCase() === country.toLowerCase()
+  );
+  return match?.dialCode ?? '';
+}
+
+export interface ProviderContactLinks {
+  directionsUrl: string;
+  whatsAppUrl: string;
+}
+
+/** Both provider-page contact links, ready to render. */
+export function providerContactLinks(
+  provider: {
+    businessName: string;
+    phone?: string | null;
+    country?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    address?: string | null;
+    landmark?: string | null;
+    city?: string | null;
+  },
+  countries?: DialCodeSource[] | null
+): ProviderContactLinks {
+  return {
+    directionsUrl: googleMapsDirectionsUrl({
+      latitude: provider.latitude,
+      longitude: provider.longitude,
+      label: [provider.address, provider.landmark, provider.city].filter(Boolean).join(', '),
+    }),
+    whatsAppUrl: whatsAppChatUrl(provider.phone ?? '', {
+      dialCode: resolveDialCode(provider.country, countries),
+      message: `Hi ${provider.businessName}, I found you on ReserveMe and would like to ask about your services.`,
+    }),
+  };
+}

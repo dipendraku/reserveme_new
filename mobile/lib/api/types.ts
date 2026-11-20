@@ -9,10 +9,24 @@ export interface MobileUser {
   phone: string;
   role: UserRole;
   avatarUrl?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  district?: string;
+  countryCode?: string;
   walletBalanceCents?: number;
   emailVerified?: boolean;
   phoneVerified?: boolean;
   verificationRequired?: boolean;
+}
+
+export interface SavedPaymentMethod {
+  id: string;
+  type: 'card' | 'apple_pay' | 'upi' | 'wallet' | 'bank';
+  label: string;
+  last4?: string;
+  expiry?: string;
+  isDefault: boolean;
 }
 
 export interface HealthResponse {
@@ -47,8 +61,37 @@ export interface MeResponse {
   user: MobileUser;
   verification: VerificationSummary;
   providerId: string | null;
-  wallet: { balanceCents: number; paymentMethods: string[] };
+  wallet: { balanceCents: number; paymentMethods: SavedPaymentMethod[] };
   flags: { mapEnabled: boolean; defaultCurrency: string };
+}
+
+export interface ProfileUpdatePayload {
+  name?: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  district?: string;
+  avatarUrl?: string;
+}
+
+export interface ProfileUpdateResponse {
+  user: MobileUser;
+  verification: VerificationSummary;
+  message: string;
+}
+
+export interface PaymentMethodsResponse {
+  savedPaymentMethods: SavedPaymentMethod[];
+  message: string;
+}
+
+export interface NewPaymentMethodPayload {
+  label: string;
+  paymentType?: SavedPaymentMethod['type'];
+  last4?: string;
+  expiry?: string;
+  makeDefault?: boolean;
 }
 
 export interface ServiceSummary {
@@ -142,6 +185,8 @@ export interface ProviderDetailResponse {
   };
   reviews: ProviderReview[];
   mapEnabled: boolean;
+  /** Server-built Google Maps directions + WhatsApp chat links. */
+  contact: { directionsUrl: string; whatsAppUrl: string };
 }
 
 export interface Booking {

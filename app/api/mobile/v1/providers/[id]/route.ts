@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { providerContactLinks } from '@/lib/contact-links';
 import { authorizeMobileRequest } from '@/lib/mobile-auth.server';
 import { computeAvailableSlots, getStore, resolveCountryPricing } from '@/lib/store.server';
 
@@ -72,6 +73,8 @@ export async function GET(
       },
       reviews,
       mapEnabled: store.settings.mapEnabled !== false,
+      // Ready-made links so the app never has to rebuild the phone/country rules.
+      contact: providerContactLinks(provider, store.settings.servedCountries),
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );

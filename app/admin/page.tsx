@@ -4945,9 +4945,13 @@ export default function AdminDashboardPage() {
                     <ul className="mt-3 space-y-1.5 font-mono text-[11px] text-slate-600">
                       <li><span className="text-emerald-700">GET</span> /api/mobile/v1/health — connectivity probe</li>
                       <li><span className="text-emerald-700">GET</span> /api/mobile/v1/providers — search, filters, services</li>
-                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/providers/&lt;id&gt; — detail, reviews, slots</li>
+                      <li><span className="text-emerald-700">GET</span> /api/mobile/v1/providers/&lt;id&gt; — detail, reviews, slots, contact links</li>
                       <li><span className="text-amber-700">POST</span> /api/mobile/v1/auth/login — issue user token</li>
                       <li><span className="text-emerald-700">GET</span> /api/mobile/v1/me — profile + verification</li>
+                      <li><span className="text-sky-700">PATCH</span> /api/mobile/v1/me — update profile</li>
+                      <li><span className="text-amber-700">POST</span> /api/mobile/v1/me/avatar — profile photo</li>
+                      <li><span className="text-amber-700">POST</span> /api/mobile/v1/me/password — change password</li>
+                      <li><span className="text-amber-700">POST</span> /api/mobile/v1/me/payment-methods — add / set default / remove</li>
                       <li><span className="text-emerald-700">GET</span> /api/mobile/v1/bookings — my bookings</li>
                       <li><span className="text-amber-700">POST</span> /api/mobile/v1/bookings — create booking</li>
                       <li><span className="text-sky-700">PATCH</span> /api/mobile/v1/bookings — cancel booking</li>
