@@ -34,7 +34,7 @@ interface AuthContextValue {
   connection: { origin: string; apiKey: string };
   usingBundledKey: boolean;
   bootError: string | null;
-  signIn: (email: string, password: string) => Promise<SignInResult>;
+  signIn: (email: string, password: string, remember?: boolean) => Promise<SignInResult>;
   /** Completes a website sign-in (Google / password) that handed back a token. */
   signInWithToken: (token: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
@@ -166,10 +166,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [bootstrap]);
 
   const signIn = useCallback<AuthContextValue['signIn']>(
-    async (email, password) => {
+    async (email, password, remember = true) => {
       try {
         const result = await api.login(email.trim(), password);
-        await saveToken(result.token);
+        if (remember) {
+          await saveToken(result.token);
+        } else {
+          // "Remember me" off: keep the session in memory for this run only.
+          await clearToken();
+        }
         setCredentials({ token: result.token });
         const nextMe = await api.me();
         applySession(nextMe);

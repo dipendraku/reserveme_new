@@ -75,30 +75,44 @@ npm run export     # production Android bundle (dist/)
 
 ## 3. Sign-in
 
-The login screen mirrors the website card (logo + "Sign In", email/password with a
-forgot-password link, "Continue with Google", and the create-account link). All three
-links hand off to the **website's own screens**, so nothing diverges from the web product:
+The first screen is **native and mobile-first**: abstract shard artwork on navy, an
+uppercase "LOGIN TO YOUR ACCOUNT" headline, a glass panel with email/password, "Remember
+me" (unchecked = session kept in memory only), the blue LOGIN button, an Or divider and
+GOOGLE / APPLE buttons, plus "Don't have an account? Sign Up".
 
 | Action | Where it goes |
 | --- | --- |
-| **Sign In with Password** | Mobile API `POST /auth/login` (stays in the app) |
-| **Continue with Google** | Website `/login` (Google OAuth) then `/auth/mobile-handoff` |
-| **Forgot password?** | Website `/forgot-password` (email OTP reset) |
-| **Create a Customer account** | Website `/signup` |
+| **LOGIN** | Mobile API `POST /auth/login` (stays in the app) |
+| **GOOGLE** | Website `/login?google=1` — the site starts OAuth immediately (single tap) |
+| **APPLE** | Shows a "not available yet" notice (kept for parity with the design) |
+| **Forgot password** | Website `/forgot-password` (email OTP reset) |
+| **Sign Up** | Website `/signup` |
+
+Google / sign-up / password reset open the website in an in-app browser sheet and hand a
+token back; the native screen itself never renders web content.
 
 The hand-off flow:
 
-1. The app opens the site with `?mobile=1&key=<api key>&return=<app url>`.
+1. The app opens the site with `?mobile=1&key=<api key>&return=<app url>` (plus `google=1`
+   for Google).
 2. After a successful sign-in the site sends the user to `/auth/mobile-handoff`.
 3. That page exchanges the web session cookie for a mobile token
    (`POST /api/auth/mobile-handoff`, guarded by the API key **and** the cookie) and returns it:
-   - native → `window.ReactNativeWebView.postMessage({ token })` back into the WebView;
+   - native → `window.ReactNativeWebView.postMessage({ token })` back into the browser sheet;
    - browser preview → redirect to `<app url>?token=…&role=…`, read on next boot.
-4. The app stores the token, calls `/me`, and routes by role: **customer → Discover**,
+4. The app stores the token, calls `/me`, and routes by role: **customer → Home**,
    **professional → Business cockpit**, **admin → Overview**.
 
-> Google sign-in runs inside an in-app WebView with a browser user-agent, because Google
+> Google sign-in runs inside an in-app browser with a Chrome user-agent, because Google
 > rejects the default embedded WebView UA (`disallowed_useragent`).
+
+## 3.1 Home
+
+The customer home is built for a phone, not a reflowed website: profile avatar and greeting,
+a bell that jumps to bookings, a hero search card ("Search professionals, studios,
+services") with live counts, category tiles with icons, the customer's next appointment
+(service, studio, date/time, queue position, total), sort + verified/bookable filters, a
+"Featured near you" rail of compact cards, then the full specialist list.
 
 ## 4. Demo accounts
 

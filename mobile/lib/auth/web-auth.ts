@@ -10,10 +10,11 @@ import { getCredentials } from '@/lib/api/client';
  *   in-app WebView  → window.ReactNativeWebView.postMessage({ token, role })
  *   browser preview → redirect to <app origin>?token=…&role=…
  */
-export type WebAuthMode = 'sign-in' | 'sign-up' | 'forgot-password';
+export type WebAuthMode = 'sign-in' | 'google' | 'sign-up' | 'forgot-password';
 
 const PATHS: Record<WebAuthMode, string> = {
   'sign-in': '/login',
+  google: '/login',
   'sign-up': '/signup',
   'forgot-password': '/forgot-password',
 };
@@ -33,6 +34,9 @@ export function buildWebAuthUrl(
   // Hand-rolled query string: React Native's URLSearchParams.toString() is unreliable.
   const parts = [`mobile=1`, `key=${encodeURIComponent(apiKey)}`];
   if (target) parts.push(`return=${encodeURIComponent(target)}`);
+  // `google=1` makes the site start the OAuth redirect itself, so the user taps
+  // "Continue with Google" only once (in the app) instead of twice.
+  if (mode === 'google') parts.push('google=1');
   return `${origin}${PATHS[mode]}?${parts.join('&')}`;
 }
 

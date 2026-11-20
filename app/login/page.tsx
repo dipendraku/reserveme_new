@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
@@ -74,6 +74,24 @@ function LoginContent() {
     : isHandoffPath(nextParam)
       ? nextParam
       : null;
+
+  // `?google=1` (set by the mobile app) starts Google OAuth straight away so the
+  // user taps "Continue with Google" once, not twice.
+  const autoGoogle = searchParams.get('google') === '1';
+  const googleConfigured = isSupabaseClientConfigured();
+  const autoGoogleStarted = useRef(false);
+
+  useEffect(() => {
+    if (!autoGoogle || !googleConfigured || autoGoogleStarted.current) return;
+    autoGoogleStarted.current = true;
+    // Drop the one-shot flag so Back/refresh does not silently redirect again.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('google');
+    window.history.replaceState(window.history.state, '', url.toString());
+    startGoogleSignIn(handoffTarget).catch((err) => {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    });
+  }, [autoGoogle, googleConfigured, handoffTarget]);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -267,6 +285,13 @@ function LoginContent() {
         {notice && !error && (
           <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">
             {notice}
+          </div>
+        )}
+
+        {autoGoogle && !googleConfigured && !error && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            Google sign-in is not configured for this deployment. Use your email and password, or
+            add the Supabase URL and anon key to the server environment.
           </div>
         )}
 

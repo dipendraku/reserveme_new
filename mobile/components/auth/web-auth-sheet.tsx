@@ -9,7 +9,8 @@ import { buildWebAuthUrl, parseHandoffMessage, type WebAuthMode } from '@/lib/au
 import { colors, radius, spacing, typography } from '@/lib/theme';
 
 const TITLES: Record<WebAuthMode, string> = {
-  'sign-in': 'Sign in with Google',
+  'sign-in': 'Sign in to ReserveMe',
+  google: 'Sign in with Google',
   'sign-up': 'Create your account',
   'forgot-password': 'Reset your password',
 };

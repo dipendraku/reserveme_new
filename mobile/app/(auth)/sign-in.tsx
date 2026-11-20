@@ -1,36 +1,51 @@
-import { Feather } from '@expo/vector-icons';
+import { AntDesign, Feather } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Redirect, router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { WebAuthSheet } from '@/components/auth/web-auth-sheet';
-import { BrandLogo } from '@/components/brand-logo';
 import { GoogleGlyph } from '@/components/google-glyph';
-import { Screen } from '@/components/screen';
-import { Button } from '@/components/ui';
 import { useAuth } from '@/lib/auth/auth-context';
-import {
-  canUseWebAuth,
-  redirectToWebAuth,
-  type WebAuthMode,
-} from '@/lib/auth/web-auth';
+import { canUseWebAuth, redirectToWebAuth, type WebAuthMode } from '@/lib/auth/web-auth';
 import { homeRouteForRole } from '@/lib/routing';
-import { colors, radius, shadow, spacing, typography } from '@/lib/theme';
+import { colors } from '@/lib/theme';
+
+const shards = require('@/assets/images/auth-shards.png');
+
+const BG = '#05070F';
+const PANEL = 'rgba(255,255,255,0.06)';
+const PANEL_BORDER = 'rgba(255,255,255,0.14)';
+const FIELD = 'rgba(255,255,255,0.05)';
+const FIELD_BORDER = 'rgba(255,255,255,0.12)';
 
 /**
- * Brand-focused sign-in that mirrors the website card: logo + "Sign In", the
- * email/password form with a forgot-password link, and "Continue with Google".
- * Google (and account creation / password reset) run the website flow so the
- * app never diverges from the web product.
+ * Native mobile-first sign-in — a dark, brand-led screen (abstract shard art,
+ * uppercase headline, glass panel, Google/Apple row) so the app never looks like
+ * a website in a webview. Google, sign-up and password reset still run the real
+ * website flows in an in-app browser sheet.
  */
 export default function SignInScreen() {
   const { status, user, signIn, signInWithToken } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [reveal, setReveal] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [webMode, setWebMode] = useState<WebAuthMode>('sign-in');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [webMode, setWebMode] = useState<WebAuthMode>('google');
   const [webVisible, setWebVisible] = useState(false);
 
   if (status === 'signedIn') {
@@ -41,14 +56,15 @@ export default function SignInScreen() {
     router.replace(verificationRequired ? '/(auth)/verify' : homeRouteForRole(role));
   };
 
-  const submitPassword = async () => {
+  const submit = async () => {
     if (!email.trim() || !password) {
       setError('Enter your email and password to continue.');
       return;
     }
     setBusy(true);
     setError(null);
-    const result = await signIn(email, password);
+    setNotice(null);
+    const result = await signIn(email, password, remember);
     setBusy(false);
     if (!result.ok) {
       setError(result.error ?? 'Sign in failed.');
@@ -58,13 +74,13 @@ export default function SignInScreen() {
   };
 
   const openWebAuth = (mode: WebAuthMode) => {
+    setError(null);
+    setNotice(null);
     if (!canUseWebAuth()) {
       setError('Add the mobile API key under connection settings first.');
       return;
     }
-    setError(null);
     if (Platform.OS === 'web') {
-      // Browser preview: the site signs in, then redirects back with a token.
       redirectToWebAuth(mode);
       return;
     }
@@ -86,122 +102,171 @@ export default function SignInScreen() {
   };
 
   return (
-    <Screen edges={['top', 'bottom', 'left', 'right']} keyboardAware contentStyle={styles.page}>
-      <View style={styles.card}>
-        <View style={styles.card}>
-          <View style={styles.titleRow}>
-            <BrandLogo size={32} />
-            <Text style={styles.title}>Sign In</Text>
-          </View>
-          <Text style={styles.subtitle}>
-            Access your ReserveMe bookings, professional studio cockpit, or admin console.
-          </Text>
+    <View style={styles.root}>
+      <StatusBar style="light" />
+      <Image source={shards} style={styles.backdrop} resizeMode="cover" />
+      <LinearGradient
+        colors={['rgba(5,7,15,0.30)', 'rgba(5,7,15,0.82)', 'rgba(5,7,15,0.96)']}
+        locations={[0, 0.42, 1]}
+        style={styles.scrim}
+      />
 
-          {error ? (
-            <View style={styles.errorBox}>
-              <Feather name="alert-circle" size={14} color={colors.danger} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Email Address</Text>
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@example.com"
-              placeholderTextColor={colors.faint}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoComplete="email"
-              textContentType="emailAddress"
-              style={styles.input}
-              accessibilityLabel="Email Address"
-            />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.header}>
+            <Text style={styles.title}>LOGIN TO{'\n'}YOUR ACCOUNT</Text>
+            <Text style={styles.subtitle}>Enter your login information</Text>
           </View>
 
-          <View style={styles.field}>
-            <View style={styles.labelRow}>
-              <Text style={styles.label}>Password</Text>
-              <Pressable
-                onPress={() => openWebAuth('forgot-password')}
-                accessibilityRole="link"
-                accessibilityLabel="Forgot password?"
-                hitSlop={8}
-              >
-                <Text style={styles.link}>Forgot password?</Text>
-              </Pressable>
+          <View style={styles.panel}>
+            {error ? (
+              <View style={styles.errorBox}>
+                <Feather name="alert-circle" size={14} color="#FCA5A5" />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+            {notice ? (
+              <View style={styles.noticeBox}>
+                <Feather name="info" size={14} color="#93C5FD" />
+                <Text style={styles.noticeText}>{notice}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.field}>
+              <Feather name="mail" size={17} color="rgba(255,255,255,0.5)" />
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="oliveross@gmail.com"
+                placeholderTextColor="rgba(255,255,255,0.38)"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+                textContentType="emailAddress"
+                style={styles.input}
+                accessibilityLabel="Email address"
+              />
             </View>
-            <View style={styles.passwordRow}>
+
+            <View style={styles.field}>
+              <Feather name="lock" size={17} color="rgba(255,255,255,0.5)" />
               <TextInput
                 value={password}
                 onChangeText={setPassword}
-                placeholder="••••••••"
-                placeholderTextColor={colors.faint}
+                placeholder="Password"
+                placeholderTextColor="rgba(255,255,255,0.38)"
                 secureTextEntry={!reveal}
                 autoCapitalize="none"
                 autoComplete="password"
                 textContentType="password"
-                onSubmitEditing={() => void submitPassword()}
+                onSubmitEditing={() => void submit()}
                 returnKeyType="go"
-                style={[styles.input, styles.passwordInput]}
+                style={styles.input}
                 accessibilityLabel="Password"
               />
               <Pressable
                 onPress={() => setReveal((value) => !value)}
                 accessibilityLabel={reveal ? 'Hide password' : 'Show password'}
-                style={styles.eyeButton}
+                hitSlop={10}
               >
-                <Feather name={reveal ? 'eye-off' : 'eye'} size={17} color={colors.faint} />
+                <Feather
+                  name={reveal ? 'eye-off' : 'eye'}
+                  size={17}
+                  color="rgba(255,255,255,0.62)"
+                />
+              </Pressable>
+            </View>
+
+            <View style={styles.helperRow}>
+              <Pressable
+                onPress={() => setRemember((value) => !value)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: remember }}
+                accessibilityLabel="Remember me"
+                style={styles.rememberRow}
+              >
+                <View style={[styles.checkbox, remember && styles.checkboxOn]}>
+                  {remember ? <Feather name="check" size={11} color="#FFFFFF" /> : null}
+                </View>
+                <Text style={styles.helperText}>Remember me</Text>
+              </Pressable>
+              <Pressable onPress={() => openWebAuth('forgot-password')} hitSlop={8}>
+                <Text style={styles.link}>Forgot password</Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={() => void submit()}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="Login"
+              style={({ pressed }) => [styles.loginButton, pressed && styles.pressed, busy && styles.busy]}
+            >
+              <LinearGradient
+                colors={['#3B6BF6', '#1D4ED8']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.loginGradient}
+              >
+                <Text style={styles.loginLabel}>{busy ? 'SIGNING IN…' : 'LOGIN'}</Text>
+              </LinearGradient>
+            </Pressable>
+
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>Or</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            <View style={styles.providerRow}>
+              <Pressable
+                onPress={() => openWebAuth('google')}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+                style={({ pressed }) => [styles.providerButton, pressed && styles.pressed]}
+              >
+                <GoogleGlyph size={18} />
+                <Text style={styles.providerLabel}>GOOGLE</Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  setNotice('Apple sign-in is not available yet — use Google or your password.')
+                }
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Apple"
+                style={({ pressed }) => [styles.providerButton, pressed && styles.pressed]}
+              >
+                <AntDesign name="apple" size={19} color={colors.navy} />
+                <Text style={styles.providerLabel}>APPLE</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.footerRow}>
+              <Text style={styles.footerText}>Don&apos;t have an account? </Text>
+              <Pressable onPress={() => openWebAuth('sign-up')} hitSlop={8}>
+                <Text style={styles.footerLink}>Sign Up</Text>
               </Pressable>
             </View>
           </View>
 
-          <Button
-            label={busy ? 'Signing in…' : 'Sign In with Password'}
-            variant="blue"
-            loading={busy}
-            onPress={() => void submitPassword()}
-          />
-
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerLabel}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
           <Pressable
-            onPress={() => openWebAuth('sign-in')}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="Continue with Google"
-            style={({ pressed }) => [styles.googleButton, pressed && styles.googlePressed]}
+            onPress={() => router.push('/connection')}
+            accessibilityLabel="Connection settings"
+            style={styles.gear}
           >
-            <GoogleGlyph size={18} />
-            <Text style={styles.googleLabel}>Continue with Google</Text>
+            <Feather name="settings" size={15} color="rgba(255,255,255,0.45)" />
           </Pressable>
-
-          <Text style={styles.footer}>
-            New to ReserveMe?{' '}
-            <Text
-              style={styles.footerLink}
-              onPress={() => openWebAuth('sign-up')}
-              accessibilityRole="link"
-            >
-              Create a Customer account
-            </Text>
-          </Text>
-        </View>
-
-        <Pressable
-          onPress={() => router.push('/connection')}
-          accessibilityRole="link"
-          style={styles.connectionLink}
-        >
-          <Feather name="sliders" size={12} color={colors.faint} />
-          <Text style={styles.connectionLabel}>Connection settings</Text>
-        </Pressable>
-      </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <WebAuthSheet
         visible={webVisible}
@@ -209,89 +274,113 @@ export default function SignInScreen() {
         onClose={() => setWebVisible(false)}
         onAuthenticated={(token) => void handleHandoff(token)}
       />
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, justifyContent: 'center', gap: spacing.lg, paddingVertical: spacing.xl },
-  card: {
-    gap: spacing.md,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
-    ...shadow.card,
+  root: { flex: 1, backgroundColor: BG },
+  flex: { flex: 1 },
+  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%' },
+  scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 36 },
+  header: { alignItems: 'center', gap: 10, marginBottom: 22 },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 27,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+    textAlign: 'center',
+    lineHeight: 34,
   },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  title: { ...typography.display, fontSize: 24, color: colors.navy },
-  subtitle: { ...typography.caption, color: colors.body, lineHeight: 19, marginTop: -spacing.xs },
+  subtitle: { color: 'rgba(255,255,255,0.66)', fontSize: 13, textAlign: 'center' },
+
+  panel: {
+    gap: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 22,
+    borderRadius: 22,
+    backgroundColor: PANEL,
+    borderWidth: 1,
+    borderColor: PANEL_BORDER,
+  },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.sm,
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239,68,68,0.14)',
     borderWidth: 1,
-    borderColor: '#FECACA',
-    backgroundColor: colors.dangerSoft,
+    borderColor: 'rgba(248,113,113,0.4)',
   },
-  errorText: { ...typography.micro, color: colors.danger, flex: 1, lineHeight: 16 },
-  field: { gap: 6 },
-  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { ...typography.micro, color: colors.body, fontWeight: '600', letterSpacing: 0.1 },
-  input: {
-    height: 44,
-    borderRadius: radius.sm,
+  errorText: { flex: 1, color: '#FCA5A5', fontSize: 11.5, lineHeight: 16 },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(59,130,246,0.14)',
     borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    ...typography.body,
-    color: colors.navy,
+    borderColor: 'rgba(96,165,250,0.38)',
   },
-  passwordRow: { justifyContent: 'center' },
-  passwordInput: { paddingRight: 44 },
-  eyeButton: {
-    position: 'absolute',
-    right: 0,
-    height: 44,
-    width: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  link: { ...typography.micro, color: colors.blue, fontWeight: '600' },
-  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginVertical: 2 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
-  dividerLabel: { ...typography.micro, color: colors.faint, letterSpacing: 0.8 },
-  googleButton: {
-    height: 46,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.card,
+  noticeText: { flex: 1, color: '#BFDBFE', fontSize: 11.5, lineHeight: 16 },
+
+  field: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 10,
+    height: 52,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: FIELD,
+    borderWidth: 1,
+    borderColor: FIELD_BORDER,
   },
-  googlePressed: { backgroundColor: colors.canvas },
-  googleLabel: { ...typography.label, color: colors.navy, fontSize: 14 },
-  footer: {
-    ...typography.micro,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: spacing.xs,
-    fontWeight: '500',
+  input: { flex: 1, color: '#FFFFFF', fontSize: 14, paddingVertical: 0 },
+
+  helperRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  rememberRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  checkbox: {
+    width: 17,
+    height: 17,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  footerLink: { color: colors.blue, fontWeight: '700' },
-  connectionLink: {
+  checkboxOn: { backgroundColor: '#3B6BF6', borderColor: '#3B6BF6' },
+  helperText: { color: 'rgba(255,255,255,0.72)', fontSize: 12 },
+  link: { color: '#7FA6FF', fontSize: 12, fontWeight: '600' },
+
+  loginButton: { borderRadius: 14, overflow: 'hidden', marginTop: 2 },
+  loginGradient: { height: 52, alignItems: 'center', justifyContent: 'center' },
+  loginLabel: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', letterSpacing: 1.2 },
+  pressed: { opacity: 0.88 },
+  busy: { opacity: 0.7 },
+
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
+  dividerLine: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.22)' },
+  dividerText: { color: 'rgba(255,255,255,0.55)', fontSize: 12 },
+
+  providerRow: { flexDirection: 'row', gap: 12 },
+  providerButton: {
+    flex: 1,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingVertical: spacing.sm,
+    gap: 9,
+    borderRadius: 14,
+    backgroundColor: '#F5F7FB',
   },
-  connectionLabel: { ...typography.micro, color: colors.faint, fontWeight: '500' },
+  providerLabel: { color: colors.navy, fontSize: 13, fontWeight: '700', letterSpacing: 0.6 },
+
+  footerRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 6 },
+  footerText: { color: 'rgba(255,255,255,0.66)', fontSize: 12.5 },
+  footerLink: { color: '#7FA6FF', fontSize: 12.5, fontWeight: '700' },
+
+  gear: { alignSelf: 'center', marginTop: 22, padding: 8 },
 });
