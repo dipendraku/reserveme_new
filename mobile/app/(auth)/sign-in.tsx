@@ -19,7 +19,12 @@ import { WebAuthSheet } from '@/components/auth/web-auth-sheet';
 import { BrandLogo } from '@/components/brand-logo';
 import { GoogleGlyph } from '@/components/google-glyph';
 import { useAuth } from '@/lib/auth/auth-context';
-import { canUseWebAuth, redirectToWebAuth, type WebAuthMode } from '@/lib/auth/web-auth';
+import {
+  canUseWebAuth,
+  createHandoffId,
+  redirectToWebAuth,
+  type WebAuthMode,
+} from '@/lib/auth/web-auth';
 import { homeRouteForRole } from '@/lib/routing';
 import { colors } from '@/lib/theme';
 
@@ -48,6 +53,7 @@ export default function SignInScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [webMode, setWebMode] = useState<WebAuthMode>('google');
   const [webVisible, setWebVisible] = useState(false);
+  const [handoffId, setHandoffId] = useState('');
 
   if (status === 'signedIn') {
     return <Redirect href={homeRouteForRole(user?.role)} />;
@@ -85,6 +91,7 @@ export default function SignInScreen() {
       redirectToWebAuth(mode);
       return;
     }
+    setHandoffId(createHandoffId());
     setWebMode(mode);
     setWebVisible(true);
   };
@@ -276,6 +283,7 @@ export default function SignInScreen() {
       <WebAuthSheet
         visible={webVisible}
         mode={webMode}
+        handoffId={handoffId}
         onClose={() => setWebVisible(false)}
         onAuthenticated={(token) => void handleHandoff(token)}
       />

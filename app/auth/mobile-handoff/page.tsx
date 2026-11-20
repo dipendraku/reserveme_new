@@ -18,6 +18,9 @@ const ROLE_HOME: Record<UserRole, string> = {
   admin: '/admin',
 };
 
+/** Sentinel route the mobile browser sheet intercepts to take the token. */
+const MOBILE_COMPLETE_PATH = '/auth/mobile-complete';
+
 type HandoffMessage = { token: string; role: UserRole };
 
 function safeAppReturn(value: string | null): string | null {
@@ -36,6 +39,7 @@ function HandoffContent() {
 
   const key = (searchParams.get('key') ?? '').trim();
   const returnTo = safeAppReturn(searchParams.get('return'));
+  const handoffId = (searchParams.get('handoff') ?? '').trim();
 
   // A missing key is derived, not stored, so no state is written during render.
   const missingKey = !key;
@@ -49,6 +53,8 @@ function HandoffContent() {
       const res = await fetch('/api/auth/mobile-handoff', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': key },
+        // `handoff` lets the app poll for the token if this page cannot post it.
+        body: JSON.stringify({ handoffId }),
       });
       const data = (await res.json()) as Record<string, unknown>;
       if (!res.ok) throw new Error(String(data.error ?? 'Could not complete sign-in.'));
@@ -65,10 +71,16 @@ function HandoffContent() {
       ).ReactNativeWebView;
 
       if (bridge) {
-        // In-app webview: hand the token straight back to the app.
+        // In-app webview: hand the token straight back to the app…
         bridge.postMessage(JSON.stringify({ type: 'reserveme:mobile-auth', ...message }));
         setRole(message.role);
         setPhase('done');
+        // …and, as a second channel, navigate to a sentinel URL the app intercepts
+        // in case the bridge message is dropped by the host application.
+        const sentinel = `${MOBILE_COMPLETE_PATH}?token=${encodeURIComponent(message.token)}&role=${message.role}`;
+        window.setTimeout(() => {
+          window.location.replace(sentinel);
+        }, 600);
         return;
       }
 
@@ -87,7 +99,7 @@ function HandoffContent() {
       setError(err instanceof Error ? err.message : 'Could not complete sign-in.');
       setPhase('error');
     }
-  }, [key, returnTo]);
+  }, [key, returnTo, handoffId]);
 
   useEffect(() => {
     if (started.current || !key) return;

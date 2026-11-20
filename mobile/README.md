@@ -172,6 +172,16 @@ Quick server-side check from the phone's browser: open
 `http://<LAN-IP>:3000/api/mobile/v1/health` — `503` means the server is reachable but mobile
 access is disabled; `401` means the request arrived and the key is wrong.
 
+### Stuck on the website after signing in
+
+The app collects the token through three channels, so this should not happen — but if a
+webview blocks all of them, close the sheet and sign in again. The channels are:
+
+1. the hand-off page posts the token through the React Native bridge;
+2. it navigates to `/auth/mobile-complete?token=…`, which the sheet intercepts;
+3. the sheet polls `/api/auth/mobile-handoff?handoffId=…` for a token the page stashed
+   (works even when messages and navigations are swallowed).
+
 ### "API key not accepted"
 
 Keys are **per deployment** and a new key invalidates the previous one. Generate the key on

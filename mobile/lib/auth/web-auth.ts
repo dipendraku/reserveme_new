@@ -27,13 +27,14 @@ function browserReturnUrl(): string {
 
 export function buildWebAuthUrl(
   mode: WebAuthMode,
-  options: { returnUrl?: string } = {}
+  options: { returnUrl?: string; handoffId?: string } = {}
 ): string {
   const { origin, apiKey } = getCredentials();
   const target = options.returnUrl ?? browserReturnUrl();
   // Hand-rolled query string: React Native's URLSearchParams.toString() is unreliable.
   const parts = [`mobile=1`, `key=${encodeURIComponent(apiKey)}`];
   if (target) parts.push(`return=${encodeURIComponent(target)}`);
+  if (options.handoffId) parts.push(`handoff=${encodeURIComponent(options.handoffId)}`);
   // `google=1` makes the site start the OAuth redirect itself, so the user taps
   // "Continue with Google" only once (in the app) instead of twice.
   if (mode === 'google') parts.push('google=1');
@@ -88,4 +89,51 @@ export function parseHandoffMessage(raw: string): WebAuthResult | null {
   } catch {
     return null;
   }
+}
+
+/** Sentinel the hand-off page navigates to when the JS bridge is unavailable. */
+export const AUTH_COMPLETE_PATH = '/auth/mobile-complete';
+
+/** Reads the token out of the `AUTH_COMPLETE_PATH` sentinel URL. */
+export function readHandoffTokenFromUrl(url: string): string | null {
+  const match = url.match(/[?&]token=([^&#]+)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+/** Pages that only render once the site has an authenticated web session. */
+export function isSignedInSiteUrl(url: string): boolean {
+  return /\/(customer|dashboard|admin)(\?|#|$)/.test(url) || url.includes('/auth/mobile-handoff');
+}
+
+/**
+ * Safety net: runs inside the webview page (so the site's session cookie applies)
+ * and asks the site to mint a mobile token, which is posted back through the bridge.
+ * Works even when the page itself cannot reach `window.ReactNativeWebView`.
+ */
+export function createHandoffId(): string {
+  const random = () => Math.random().toString(36).replace(/[^a-z0-9]/g, '').slice(0, 10);
+  return `${Date.now().toString(36)}${random()}${random()}`;
+}
+
+/**
+ * Polls the site for a token stashed by `/auth/mobile-handoff`. This is the
+ * fallback channel when neither the JS bridge nor URL interception delivers the
+ * token (e.g. a webview that swallows postMessage).
+ */
+export async function pollHandoff(handoffId: string): Promise<WebAuthResult | null> {
+  if (!handoffId) return null;
+  const { origin, apiKey } = getCredentials();
+  const response = await fetch(
+    `${origin}/api/auth/mobile-handoff?handoffId=${encodeURIComponent(handoffId)}`,
+    { headers: { 'x-api-key': apiKey } }
+  );
+  if (!response.ok) return null;
+  const data = (await response.json()) as { status?: string; token?: string; role?: string };
+  if (data.status !== 'ready' || !data.token) return null;
+  return { token: data.token, role: data.role };
 }

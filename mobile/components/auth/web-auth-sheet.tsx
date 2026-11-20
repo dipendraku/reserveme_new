@@ -1,11 +1,25 @@
 import { Feather } from '@expo/vector-icons';
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 
 import { BrandLogo } from '@/components/brand-logo';
-import { buildWebAuthUrl, parseHandoffMessage, type WebAuthMode } from '@/lib/auth/web-auth';
+import {
+  buildWebAuthUrl,
+  parseHandoffMessage,
+  pollHandoff,
+  readHandoffTokenFromUrl,
+  type WebAuthMode,
+} from '@/lib/auth/web-auth';
 import { colors, radius, spacing, typography } from '@/lib/theme';
 
 const TITLES: Record<WebAuthMode, string> = {
@@ -15,37 +29,82 @@ const TITLES: Record<WebAuthMode, string> = {
   'forgot-password': 'Reset your password',
 };
 
-/**
- * Desktop-ish UA so Google's OAuth screen does not reject the embedded webview
- * with "disallowed_useragent" (Google blocks the default WebView UA).
- */
+/** Chrome-like UA so Google does not reject the embedded webview. */
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36';
+
+const POLL_INTERVAL_MS = 1500;
+const POLL_TIMEOUT_MS = 3 * 60 * 1000;
 
 interface WebAuthSheetProps {
   visible: boolean;
   mode: WebAuthMode;
+  /** Opaque id used to poll the site for the finished session (fallback channel). */
+  handoffId: string;
   onClose: () => void;
   onAuthenticated: (token: string) => void;
 }
 
 /**
- * Renders the website's own sign-in page inside the app, so password, Google and
- * password-reset flows are byte-for-byte the web experience. When the site
- * finishes it posts a mobile token back through the React Native bridge.
+ * Runs the website's own sign-in / sign-up / reset screens in an in-app browser.
+ *
+ * The finished session is collected through three independent channels so the
+ * sheet can never get stuck showing the website:
+ *   1. the page posts a token through the React Native bridge;
+ *   2. the page navigates to `/auth/mobile-complete?token=…`, which we intercept;
+ *   3. we poll the site (`?handoffId=`) for a stashed token — works even when the
+ *      webview swallows both messages and navigations.
  */
-export function WebAuthSheet({ visible, mode, onClose, onAuthenticated }: WebAuthSheetProps) {
+export function WebAuthSheet({
+  visible,
+  mode,
+  handoffId,
+  onClose,
+  onAuthenticated,
+}: WebAuthSheetProps) {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
   const handled = useRef(false);
 
+  const finish = useCallback(
+    (token: string | null | undefined) => {
+      if (!token || handled.current) return;
+      handled.current = true;
+      onAuthenticated(token);
+    },
+    [onAuthenticated]
+  );
+
+  // Channel 3: poll the site for the stashed token while the sheet is open.
+  useEffect(() => {
+    if (!visible || !handoffId) return;
+    let cancelled = false;
+
+    const tick = async () => {
+      if (cancelled || handled.current) return;
+      const result = await pollHandoff(handoffId).catch(() => null);
+      if (!cancelled && result) finish(result.token);
+    };
+
+    void tick();
+    const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
+    const stop = setTimeout(() => clearInterval(interval), POLL_TIMEOUT_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      clearTimeout(stop);
+    };
+  }, [visible, handoffId, finish]);
+
   if (Platform.OS === 'web') return null;
 
+  /** Channels 1 and 2 arrive through webview events. */
   const handleMessage = (raw: string) => {
-    const result = parseHandoffMessage(raw);
-    if (!result || handled.current) return;
-    handled.current = true;
-    onAuthenticated(result.token);
+    finish(parseHandoffMessage(raw)?.token);
+  };
+
+  const handleUrl = (url: string) => {
+    finish(readHandoffTokenFromUrl(url));
   };
 
   const close = () => {
@@ -85,7 +144,7 @@ export function WebAuthSheet({ visible, mode, onClose, onAuthenticated }: WebAut
         ) : (
           <View style={styles.webWrap}>
             <WebView
-              source={{ uri: buildWebAuthUrl(mode) }}
+              source={{ uri: buildWebAuthUrl(mode, { handoffId }) }}
               userAgent={BROWSER_USER_AGENT}
               originWhitelist={['*']}
               sharedCookiesEnabled
@@ -93,10 +152,18 @@ export function WebAuthSheet({ visible, mode, onClose, onAuthenticated }: WebAut
               domStorageEnabled
               javaScriptEnabled
               onMessage={(event) => handleMessage(event.nativeEvent.data)}
+              onShouldStartLoadWithRequest={(request) => {
+                handleUrl(request.url);
+                return true;
+              }}
+              onNavigationStateChange={(state) => {
+                if (!state.loading) handleUrl(state.url);
+              }}
               onLoadEnd={() => setLoading(false)}
               onError={(event) =>
                 setFailed(
-                  event.nativeEvent.description || 'Check the API connection settings and your network.'
+                  event.nativeEvent.description ||
+                    'Check the API connection settings and your network.'
                 )
               }
               style={styles.web}
