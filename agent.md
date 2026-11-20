@@ -550,12 +550,12 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 - **Docs**: `mobile/README.md` (setup + troubleshooting) and `mobile api Guide.md` (endpoint reference).
 
 ## 11. UI and design conventions
-
 - Palette: navy `#0A1628` (primary text/dark buttons), blue `#0E63B0` (links/CTAs), hover `#0A4A8A`, teal `#0D9488` (verified/success accents), page background `#F8FAFC`, cards `bg-white` + `border-slate-200` + `rounded-2xl`.
 - Typography: system sans (`font-display` maps to sans). Numeric/money elements use `font-mono` and `tabular-nums`.
 - Icons from `lucide-react`; animation from `motion/react` (used in header/home). Reduced-motion styles exist in `globals.css`.
 - Dashboards follow: local `useState` drafts → `fastFetch` payload in one GET → `mutateApi` POST per action → invalidate dashboard caches → `notice`/`error` banners → reload payload.
 - Components are function components and mostly single-file. Client files start with `'use client'`.
+- Chrome is chosen centrally by `components/app-shell.tsx`: full-screen apps (`/admin`, `/dashboard`, `/customer`) render bare; auth pages (`/login`, `/signup`, `/forgot-password`, `/auth/*`) render only `AuthBrandBar` (logo + "ReserveMe" linking to `/`, no nav, no footer — this is what the mobile webview shows); everything else gets `SiteHeader` + `SiteFooter`.
 - Accessibility patterns exist: `aria-label`, `aria-pressed`, `role="group"`, focus styles. Preserve them.
 - Plain `<img>` is used widely (images are `unoptimized`); `BrandLogo` uses `next/image`. Lint warns on `<img>`; do not mass-migrate unless asked.
 

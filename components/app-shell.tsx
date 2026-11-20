@@ -2,25 +2,49 @@
 
 import React from 'react';
 import { usePathname } from 'next/navigation';
+import { AuthBrandBar } from '@/components/auth-brand-bar';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
 
 const FULLSCREEN_ROUTES = ['/admin', '/dashboard', '/customer'];
 
+/** Auth pages show only the brand bar (logo → home): no menu, no footer. */
+const AUTH_ROUTES = ['/login', '/signup', '/forgot-password'];
+const AUTH_PREFIXES = ['/auth/'];
+
+function matches(pathname: string, routes: string[]): boolean {
+  return routes.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+}
+
 function isFullscreenRoute(pathname: string): boolean {
-  return FULLSCREEN_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`));
+  return matches(pathname, FULLSCREEN_ROUTES);
+}
+
+function isAuthRoute(pathname: string): boolean {
+  return (
+    matches(pathname, AUTH_ROUTES) || AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  );
 }
 
 /**
- * Renders the site header/footer on public pages and hides them on the
- * full-screen workspace dashboards (admin, professional, customer).
+ * Renders the site header/footer on public pages, hides them on the full-screen
+ * workspace dashboards (admin, professional, customer), and trims the chrome to a
+ * brand-only bar on the authentication pages (also used by the mobile webview).
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
-  const fullscreen = isFullscreenRoute(pathname ?? '/');
+  const pathname = usePathname() ?? '/';
 
-  if (fullscreen) {
+  if (isFullscreenRoute(pathname)) {
     return <>{children}</>;
+  }
+
+  if (isAuthRoute(pathname)) {
+    return (
+      <>
+        <AuthBrandBar />
+        <main className="flex-1">{children}</main>
+      </>
+    );
   }
 
   return (
