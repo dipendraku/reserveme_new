@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 
 import { WebAuthSheet } from '@/components/auth/web-auth-sheet';
+import { BrandLogo } from '@/components/brand-logo';
 import { GoogleGlyph } from '@/components/google-glyph';
 import { useAuth } from '@/lib/auth/auth-context';
 import { canUseWebAuth, redirectToWebAuth, type WebAuthMode } from '@/lib/auth/web-auth';
@@ -121,6 +122,10 @@ export default function SignInScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
+            <View style={styles.brandRow}>
+              <BrandLogo size={40} onDark />
+              <Text style={styles.brandName}>ReserveMe</Text>
+            </View>
             <Text style={styles.title}>LOGIN TO{'\n'}YOUR ACCOUNT</Text>
             <Text style={styles.subtitle}>Enter your login information</Text>
           </View>
@@ -285,6 +290,13 @@ const styles = StyleSheet.create({
   scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 36 },
   header: { alignItems: 'center', gap: 10, marginBottom: 22 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  brandName: {
+    color: '#FFFFFF',
+    fontSize: 21,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
   title: {
     color: '#FFFFFF',
     fontSize: 27,
