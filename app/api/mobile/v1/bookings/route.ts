@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createBookingForCustomer } from '@/lib/bookings.server';
 import { authorizeMobileRequest } from '@/lib/mobile-auth.server';
 import { getStore, updateBookingStatus } from '@/lib/store.server';
-import { isCustomerVerified } from '@/lib/verification.server';
+import { isCustomerVerified, verificationRequirementMessage } from '@/lib/verification.server';
 
 /** Bookings for the signed-in mobile user (token required). */
 export async function GET(request: Request) {
@@ -49,8 +49,9 @@ export async function POST(request: Request) {
   if (!isCustomerVerified(user)) {
     return NextResponse.json(
       {
-        error: 'Verify your email address and mobile number before booking a service.',
+        error: verificationRequirementMessage(),
         verificationRequired: true,
+        verificationMode: getStore().settings.customerVerificationMode ?? 'both',
         emailVerified: user.emailVerified === true,
         phoneVerified: user.phoneVerified === true,
       },

@@ -44,7 +44,7 @@ export default function BookingsScreen() {
     [bookings]
   );
 
-  const needsVerification = user?.role === 'customer' && me?.verification.bothVerified === false;
+  const needsVerification = user?.role === 'customer' && me?.verification.satisfied === false;
 
   const confirmCancel = (booking: Booking) => {
     Alert.alert(

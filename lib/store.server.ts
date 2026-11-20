@@ -1243,6 +1243,7 @@ function createSeedStore(): ReserveStore {
     whatsappSenderNumber: '+1 (415) 555-0100',
     autoNotifyNextQueue: true,
     autoApproveProviders: false,
+    customerVerificationMode: 'both',
     defaultCity: 'Kathmandu, Nepal',
     defaultCurrency: 'INR',
     supportedCurrencies: ['INR', 'NPR'],
@@ -1622,6 +1623,8 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
           ? parsed.settings.availablePaymentMethods
           : seed.settings.availablePaymentMethods,
       supportedCurrencies,
+      customerVerificationMode:
+        parsed.settings?.customerVerificationMode === 'either' ? 'either' : 'both',
       smtp: {
         ...seed.settings.smtp,
         ...(parsed.settings?.smtp ?? {}),

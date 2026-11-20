@@ -19,6 +19,9 @@ interface VerificationSummary {
   email: { value: string; verified: boolean };
   phone: { value: string; verified: boolean };
   bothVerified: boolean;
+  /** True when the customer satisfies the admin's verification policy. */
+  satisfied: boolean;
+  mode: 'either' | 'both';
   emailDeliveryConfigured: boolean;
   smsConfigured: boolean;
   smsEnabled: boolean;
@@ -227,7 +230,8 @@ function VerifyContent() {
 
   const emailVerified = payload.verification.email.verified;
   const phoneVerified = payload.verification.phone.verified;
-  const bothVerified = payload.verification.bothVerified;
+  const satisfied = payload.verification.satisfied;
+  const mode = payload.verification.mode ?? 'both';
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-12 lg:py-16">
@@ -236,7 +240,9 @@ function VerifyContent() {
         <h1 className="font-display text-2xl font-semibold text-[#0A1628]">Account Verification</h1>
       </div>
       <p className="mt-1.5 text-sm text-slate-600">
-        Verify both your email address and mobile number to book services on ReserveMe.
+        {mode === 'either'
+          ? 'Verify your email address or your mobile number to book services on ReserveMe.'
+          : 'Verify both your email address and mobile number to book services on ReserveMe.'}
       </p>
 
       {error && (
@@ -250,14 +256,16 @@ function VerifyContent() {
         </div>
       )}
 
-      {bothVerified ? (
+      {satisfied ? (
         <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
             <CheckCircle2 className="size-5" />
-            <span>Your account is fully verified.</span>
+            <span>Your account is verified for booking.</span>
           </div>
           <p className="mt-1 text-xs text-emerald-700">
-            Booking is unlocked for {payload.user.email} and {payload.user.phone}.
+            {emailVerified && phoneVerified
+              ? `Booking is unlocked for ${payload.user.email} and ${payload.user.phone}.`
+              : `Booking is unlocked with your verified ${emailVerified ? 'email address' : 'mobile number'}.`}
           </p>
           <button
             type="button"
@@ -269,7 +277,9 @@ function VerifyContent() {
         </div>
       ) : (
         <p className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Both verifications are required before you can book a service.
+          {mode === 'either'
+            ? 'Verify at least one contact — your email address or your mobile number — before you can book a service.'
+            : 'Both verifications are required before you can book a service.'}
         </p>
       )}
 

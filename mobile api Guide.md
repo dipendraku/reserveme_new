@@ -129,6 +129,8 @@ wallet.
     "email": { "value": "maya@example.com", "verified": true },
     "phone": { "value": "+9779812345678", "verified": true },
     "bothVerified": true,
+    "satisfied": true,
+    "mode": "both",
     "emailDeliveryConfigured": true,
     "smsConfigured": true,
     "smsEnabled": true
@@ -138,6 +140,11 @@ wallet.
   "flags": { "mapEnabled": true, "defaultCurrency": "NPR" }
 }
 ```
+
+`satisfied` is the flag to trust: the admin decides whether one verified contact is
+enough (`"mode": "either"` — a verified email **or** mobile unlocks booking) or both are
+required (`"mode": "both"`). `bothVerified` only tells you whether the email *and* the
+mobile happen to be verified.
 
 ---
 
@@ -250,7 +257,9 @@ and `providerId`.
 
 Rules enforced server-side (identical to the website):
 
-- The account must be a **customer** with **verified email and mobile** (`403 verificationRequired`).
+- The account must be a **customer** that satisfies the admin's contact-verification
+  policy (`403 verificationRequired`): one verified contact when the admin chose the
+  optional policy, or both email **and** mobile when verification is required.
 - The slot must still be free (`409`).
 - `paymentMethod: "wallet"` debits the wallet (`402` when the balance is too low).
 - Confirmation email / WhatsApp / SMS are dispatched automatically.
@@ -276,7 +285,7 @@ response and `/me`.
 - Discover / search / filter providers, open a profile with reviews and videos.
 - Live queue counts and average wait times.
 - Book, list and cancel appointments; wallet balance and payment methods.
-- Email + mobile verification state (block booking until both are verified).
+- Email + mobile verification state (block booking until the admin's policy is met).
 - Share a provider (link + avatar) and open a scan-to-book QR in the app.
 
 ### Professional

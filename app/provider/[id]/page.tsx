@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { Calendar, Clock, Globe, Images, MapPin, Phone, PlayCircle, Star } from 'lucide-react';
+import { Calendar, Clock, Globe, Images, MapPin, MessageCircle, Navigation, Phone, PlayCircle, Star } from 'lucide-react';
 import { ProviderSharePanel } from '@/components/provider-share-panel';
 import { ShareProviderButton } from '@/components/share-provider';
+import { googleMapsDirectionsUrl, whatsAppChatUrl } from '@/lib/contact-links';
 import { formatDuration, formatMoney } from '@/lib/format';
 import { getStore } from '@/lib/store.server';
 import { isCustomerVerified } from '@/lib/verification.server';
@@ -87,10 +88,27 @@ export default async function ProviderProfilePage({
   const videos = Array.isArray(provider.videos) ? provider.videos.filter(Boolean) : [];
   const mapEnabled = store.settings.mapEnabled !== false;
 
-  // Booking always requires a signed-in account with a verified email + mobile.
+  // "Get direction" + WhatsApp use the coordinates and phone the provider keeps
+  // in its own profile, so they work even when the on-site map is switched off.
+  const directionsUrl = googleMapsDirectionsUrl({
+    latitude: provider.latitude,
+    longitude: provider.longitude,
+    label: [provider.address, provider.landmark, provider.city].filter(Boolean).join(', '),
+  });
+  const providerDialCode =
+    store.settings.servedCountries?.find(
+      (country) => country.name === provider.country || country.code === provider.country
+    )?.dialCode ?? '';
+  const whatsAppUrl = whatsAppChatUrl(provider.phone, {
+    dialCode: providerDialCode,
+    message: `Hi ${provider.businessName}, I found you on ReserveMe and would like to ask about your services.`,
+  });
+
+  // Booking requires a signed-in account that satisfies the verification policy.
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
   const sessionUser = uid ? store.users.find((u) => u.id === uid) ?? null : null;
+  const verificationMode = store.settings.customerVerificationMode ?? 'both';
   const bookingHrefFor = (serviceId?: string) => {
     const path = `/book?provider=${encodeURIComponent(provider.id)}${
       serviceId ? `&service=${encodeURIComponent(serviceId)}` : ''
@@ -206,6 +224,28 @@ export default async function ProviderProfilePage({
             </div>
 
             <div className="flex flex-wrap gap-2">
+              {directionsUrl && (
+                <a
+                  href={directionsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                >
+                  <Navigation className="size-3.5 text-[#0E63B0]" />
+                  <span>Get Direction</span>
+                </a>
+              )}
+              {whatsAppUrl && (
+                <a
+                  href={whatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <MessageCircle className="size-3.5" />
+                  <span>WhatsApp Chat</span>
+                </a>
+              )}
               {mapEnabled && (
                 <Link
                   href={`/find-pro?focus=${provider.id}`}
@@ -325,7 +365,9 @@ export default async function ProviderProfilePage({
             )}
             {sessionUser && !isCustomerVerified(sessionUser) && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                Finish verifying your email and mobile to unlock booking.{' '}
+                {verificationMode === 'either'
+                  ? 'Verify your email or mobile number to unlock booking.'
+                  : 'Finish verifying your email and mobile to unlock booking.'}{' '}
                 <Link href={`/verify?next=${encodeURIComponent(bookingPath)}`} className="font-semibold underline">
                   Verify now
                 </Link>

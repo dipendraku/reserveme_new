@@ -38,6 +38,8 @@ interface CustomerVerificationSummary {
   email: { value: string; verified: boolean };
   phone: { value: string; verified: boolean };
   bothVerified: boolean;
+  satisfied: boolean;
+  mode: 'either' | 'both';
   emailDeliveryConfigured: boolean;
   smsConfigured: boolean;
   smsEnabled: boolean;
@@ -1132,8 +1134,9 @@ export default function CustomerDashboardPage() {
                       <span>Account Verification</span>
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      Both the email address and mobile number must be verified before booking a
-                      service.
+                      {payload.verification.mode === 'either'
+                        ? 'One verified contact — email address or mobile number — unlocks booking.'
+                        : 'Both the email address and mobile number must be verified before booking a service.'}
                     </p>
                   </div>
                   <Link
@@ -1142,7 +1145,7 @@ export default function CustomerDashboardPage() {
                   >
                     <ShieldCheck className="size-3.5" />
                     <span>
-                      {payload.verification.bothVerified ? 'Manage verification' : 'Verify now'}
+                      {payload.verification.satisfied ? 'Manage verification' : 'Verify now'}
                     </span>
                   </Link>
                 </div>
@@ -1192,9 +1195,11 @@ export default function CustomerDashboardPage() {
                   </div>
                 </div>
 
-                {!payload.verification.bothVerified && (
+                {!payload.verification.satisfied && (
                   <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    Booking is locked until both verifications are complete.
+                    {payload.verification.mode === 'either'
+                      ? 'Booking is locked until at least one contact (email or mobile) is verified.'
+                      : 'Booking is locked until both verifications are complete.'}
                   </p>
                 )}
               </section>

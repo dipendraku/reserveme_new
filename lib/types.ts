@@ -362,6 +362,8 @@ export interface ServedCountry {
   isDefault: boolean;
 }
 
+export type CustomerVerificationMode = 'either' | 'both';
+
 export interface PlatformSettings {
   categories: string[];
   taxPercent: number;
@@ -372,6 +374,12 @@ export interface PlatformSettings {
   whatsappSenderNumber: string;
   autoNotifyNextQueue: boolean;
   autoApproveProviders: boolean;
+  /**
+   * Contact verification a customer needs before booking.
+   * `either` = an email OR a mobile verification unlocks booking;
+   * `both` = email and mobile must both be verified.
+   */
+  customerVerificationMode: CustomerVerificationMode;
   defaultCity: string;
   defaultCurrency: string;
   supportedCurrencies: string[];

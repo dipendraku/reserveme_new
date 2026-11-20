@@ -1,7 +1,7 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { createBookingForCustomer } from '@/lib/bookings.server';
-import { isCustomerVerified } from '@/lib/verification.server';
+import { isCustomerVerified, verificationRequirementMessage } from '@/lib/verification.server';
 import { getStore, updateBookingStatus } from '@/lib/store.server';
 import type { BookingStatus } from '@/lib/types';
 
@@ -56,12 +56,13 @@ export async function POST(request: Request) {
     );
   }
 
-  // Both the email address and the mobile number must be verified to book.
+  // Customers must satisfy the admin's contact-verification policy to book.
   if (sessionUser.role === 'customer' && !isCustomerVerified(sessionUser)) {
     return NextResponse.json(
       {
-        error: 'Verify your email address and mobile number before booking a service.',
+        error: verificationRequirementMessage(),
         verificationRequired: true,
+        verificationMode: store.settings.customerVerificationMode ?? 'both',
         emailVerified: sessionUser.emailVerified === true,
         phoneVerified: sessionUser.phoneVerified === true,
       },

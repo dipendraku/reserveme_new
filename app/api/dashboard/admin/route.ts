@@ -281,6 +281,7 @@ export async function POST(request: Request) {
     autoNotifyNextQueue?: boolean;
     autoApproveProviders?: boolean;
     mapEnabled?: boolean;
+    customerVerificationMode?: 'either' | 'both';
     defaultCurrency?: string;
     defaultPlatformFeeCents?: number;
     maxGalleryImagesPerPro?: number;
@@ -1030,6 +1031,9 @@ export async function POST(request: Request) {
     }
     if (typeof body.autoApproveProviders === 'boolean') {
       store.settings.autoApproveProviders = body.autoApproveProviders;
+    }
+    if (body.customerVerificationMode === 'either' || body.customerVerificationMode === 'both') {
+      store.settings.customerVerificationMode = body.customerVerificationMode;
     }
     if (typeof body.mapEnabled === 'boolean') {
       store.settings.mapEnabled = body.mapEnabled;

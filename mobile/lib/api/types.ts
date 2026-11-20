@@ -35,6 +35,9 @@ export interface VerificationSummary {
   email: { value: string; verified: boolean };
   phone: { value: string; verified: boolean };
   bothVerified: boolean;
+  /** True when the customer satisfies the admin's verification policy. */
+  satisfied: boolean;
+  mode: 'either' | 'both';
   emailDeliveryConfigured: boolean;
   smsConfigured: boolean;
   smsEnabled: boolean;

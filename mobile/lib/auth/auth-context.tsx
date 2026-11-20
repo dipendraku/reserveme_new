@@ -180,7 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         applySession(nextMe);
         return {
           ok: true,
-          verificationRequired: nextMe.verification.bothVerified === false,
+          verificationRequired: nextMe.verification.satisfied === false,
           role: nextMe.user.role,
         };
       } catch (error) {
@@ -203,7 +203,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         applySession(nextMe);
         return {
           ok: true,
-          verificationRequired: nextMe.verification.bothVerified === false,
+          verificationRequired: nextMe.verification.satisfied === false,
           role: nextMe.user.role,
         };
       } catch (error) {

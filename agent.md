@@ -120,7 +120,8 @@ lib/
   supabase-oauth.ts           "Continue with Google" full-page redirect + callback exchange
   login-challenge-store.ts    Hands a 2FA challenge from /auth/callback to /login
   sms.server.ts               Aakash SMS v4 transport (OTP + notifications)
-  verification.server.ts      Email/mobile OTP codes, cooldowns and verified flags
+  verification.server.ts      Email/mobile OTP codes, cooldowns and verified flags (+ admin policy gate)
+  contact-links.ts            Google Maps directions + WhatsApp chat links built from provider data
   mobile-auth.server.ts       Mobile API key + HMAC user tokens + usage counters
   bookings.server.ts          Shared createBookingForCustomer (web + mobile)
   api-client.ts               fastFetch cache, prefetchUrl, invalidateCache, mutateApi
@@ -248,7 +249,7 @@ inputs on the provider cockpit keep the **provider** currency and say so in the 
 - Dates are `YYYY-MM-DD`, times `HH:mm`, timestamps ISO strings.
 - `ProfessionalProfile` embeds `services`, `weeklyHours`, gallery, geo (`latitude`/`longitude`), currency, `platformFeeCents`, `maxGalleryImages`, ratings, `bookingEnabled`.
 - `BookingRecord` embeds provider/customer snapshots, `lineItems`, subtotal/platformFee/tax/price (cents), queue (`queueOrder`, `queueMinutes`), payment fields.
-- `PlatformSettings` holds categories, tax, lead hours, reminder toggles, WhatsApp config, default currency/fee, gallery cap, allowed payment methods, cascading `localAddresses`, application `smtp`, **`servedCountries`** (markets this instance serves) and **`units`** (distance/time/currency display).
+- `PlatformSettings` holds categories, tax, lead hours, reminder toggles, WhatsApp config, default currency/fee, gallery cap, allowed payment methods, cascading `localAddresses`, application `smtp`, **`servedCountries`** (markets this instance serves), **`units`** (distance/time/currency display) and **`customerVerificationMode`** (`either` — one verified contact unlocks booking — or `both` — email *and* mobile must be verified; Admin → Settings → Customer Verification).
 - Others: `ReviewRecord`, `ClientCrmRecord`, `EmailLogRecord`, `WhatsappLogRecord`, `WalletTransaction`, `SavedPaymentMethod`, `LocalAddressEntry`, `BlogPost`, `ServedCountry`, `UnitSettings`, `AuditLogRecord`, `SubscriptionPlan`, `ProviderSubscription`, `AdminServiceSummary`.
 
 ### Country-based serving (India + Nepal)
@@ -280,7 +281,7 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | --- | --- | --- |
 | `/` | Server → client `HomeShowcase` | Hero search, proof strip, featured pros, workspace tabs, outcomes; fetches `/api/professionals` after mount |
 | `/find-pro` | Client | Debounced search (180 ms), cascading Country→State→District→Landmark filters, sort (rating/distance/price), verified toggle, geolocation "Near Me", split map/list (`components/find-pro-map.tsx`, Google Maps JS API via `@vis.gl/react-google-maps`). Google only — when the key is missing/rejected or an admin disables the map in Settings → Map Setup, only the directory list renders and every filter keeps working |
-| `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
+| `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card, **“Get Direction”** (Google Maps directions deep link built from the profile's latitude/longitude, falling back to the address) and **“WhatsApp Chat”** (`wa.me/<intl number>` — the number is normalized with the served country's dial code, and a `+` prefix is trusted as-is). Both buttons hide themselves when the provider has no usable data, and they stay available when the admin disables the map. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
 | `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery, **Security & 2FA** (change password, enable/disable two-step) |
@@ -312,7 +313,7 @@ Query: `date` (default tomorrow), `serviceId`. Returns `{ professional, reviews,
 
 ### `/api/bookings`
 - `GET ?providerId=&customerId=` → `{ bookings }`, newest first, `no-store`.
-- `POST` `{ providerId, serviceId, date, time, paymentMethod, notes }` → **requires a signed-in customer whose email and phone are both verified** (no cookie → `401 { loginRequired: true }`; unverified → `403 { verificationRequired: true, emailVerified, phoneVerified }`). Contact details always come from the account. Validates provider/service/slot; wallet debit when needed; sets `queueOrder`/`queueMinutes`; sends confirmation emails to customer + provider, WhatsApp and (when enabled) Aakash SMS. `201`.
+- `POST` `{ providerId, serviceId, date, time, paymentMethod, notes }` → **requires a signed-in customer that satisfies `settings.customerVerificationMode`** (no cookie → `401 { loginRequired: true }`; policy unmet → `403 { verificationRequired: true, verificationMode, emailVerified, phoneVerified }`). Contact details always come from the account. Validates provider/service/slot; wallet debit when needed; sets `queueOrder`/`queueMinutes`; sends confirmation emails to customer + provider, WhatsApp and (when enabled) Aakash SMS. `201`.
 - `PATCH` `{ id, status, paymentStatus, paymentMethod, date, time }` → updates via `updateBookingStatus`.
 
 ### `/api/auth/session`
@@ -409,7 +410,7 @@ verified-account rule.
 
 ### `/api/auth/verify`
 
-Contact verification for customers. `GET` → `{ user, verification: { email, phone, bothVerified, emailDeliveryConfigured, smsConfigured, smsEnabled } }`.
+Contact verification for customers. `GET` → `{ user, verification: { email, phone, bothVerified, satisfied, mode, emailDeliveryConfigured, smsConfigured, smsEnabled } }`.
 
 | POST action | Fields | Effect |
 | --- | --- | --- |
@@ -418,8 +419,8 @@ Contact verification for customers. `GET` → `{ user, verification: { email, ph
 | `update_contact` | `email?`, `phone?` | changes the contact and clears its verified flag + pending code |
 
 Codes live in memory (`lib/verification.server.ts`) and reset the customer's verified flag when the
-email/phone changes. The `/verify` page drives all three actions; booking is blocked until both flags are
-true.
+email/phone changes. The `/verify` page drives all three actions; booking is blocked until the admin's
+policy is met — `verification.satisfied` is the flag the UI reads.
 
 ### `/api/contact`
 `POST { name, email, phone, subject, message }` → emails `Support@reserveme.org` (template `system_test`).
@@ -529,7 +530,7 @@ A separate, key-protected API surface so a native app can talk to this deploymen
   1. Every request needs the deployment key via `x-api-key: mob_…` (or `Authorization: Bearer mob_…`). Missing key → `401`; access disabled → `503`.
   2. End-user identity uses a **user token** from `/api/mobile/v1/auth/login`, sent as `x-user-token` (or `Authorization: Bearer <token>`) — HMAC-SHA256 signed, 30-day expiry, carries `{ userId, role, exp }`.
 - **Endpoints**: `GET health`, `GET providers` (`q`, `category`, `country`, `verified`, `page`, `pageSize`), `GET providers/[id]` (detail + slots + reviews), `POST auth/login`, `GET me`, `GET|POST bookings`, `PATCH bookings` (`{ bookingId, status: 'cancelled' }`).
-- **Booking parity**: mobile `POST /bookings` and the web `POST /api/bookings` both call `createBookingForCustomer()` in `lib/bookings.server.ts`, so validation, wallet debit, queueing and email/WhatsApp/SMS notifications stay identical. Mobile creation still enforces the email + mobile verification gate.
+- **Booking parity**: mobile `POST /bookings` and the web `POST /api/bookings` both call `createBookingForCustomer()` in `lib/bookings.server.ts`, so validation, wallet debit, queueing and email/WhatsApp/SMS notifications stay identical. Mobile creation still enforces the admin's customer-verification policy.
 - **Usage counters**: in-memory per-process counters (`globalThis`) shown in the admin panel — total requests, last request time, last route. They reset on server restart.
 - **UI**: admin → Settings → **Mobile App** tab: on/off toggle, API base URL + copy, key reveal/copy, generate/rotate/revoke, usage stats and endpoint list.
 - **CORS**: `middleware.ts` answers `OPTIONS` preflights and adds `Access-Control-Allow-Origin: *` (plus the `x-api-key`/`x-user-token`/`Authorization` headers) for `/api/mobile/*`. Key auth never uses cookies, so any origin may call the API — this is what makes the Expo web preview and API consoles work.
@@ -634,7 +635,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 15. **FX rates are static.** `lib/currency.ts` converts dashboard money with a fixed `CURRENCY_PER_USD` table; there is no live rate feed, so converted figures are indicative. Aggregates without a source currency are treated as USD.
 16. **Google sign-in needs Supabase configuration.** Enable the Google provider in Supabase → Authentication → Providers (client ID + secret) and add `<origin>/auth/callback` to Authentication → URL Configuration → Redirect URLs. The button renders whenever the Supabase URL + anon key are set; a disabled provider or unlisted redirect URL surfaces a configuration error in the UI. The legacy `google_login` ID-token path additionally needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
 17. **2FA challenge state is in memory.** Pending login challenges and enrolment codes live in `lib/two-factor.server.ts` maps, so a server restart invalidates them (users retry). Emailed codes are delivered through the application SMTP transport.
-18. **Verification is required to book.** Customers must verify both email and mobile (`/verify`). Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified.
+18. **Verification policy decides who can book.** `settings.customerVerificationMode` (Admin → Settings → Customer Verification) is either `both` (default — email *and* mobile must be verified) or `either` (one verified contact is enough). `isCustomerVerified()` in `lib/verification.server.ts` is the single gate used by `/verify`, the provider page CTAs, `POST /api/bookings` and the mobile API; always read `verification.satisfied`, not `bothVerified`. Codes live in `lib/verification.server.ts` memory, so a restart clears pending codes. Mobile OTP requires the Aakash SMS settings (Admin → Settings → SMS & OTP) plus the `AAKASH_SMS_AUTH_TOKEN` fallback. Seeded demo accounts ship pre-verified; accounts created before this feature are treated as unverified, and Google sign-ups arrive with a verified email but an unverified mobile.
 19. **Google Maps needs billing.** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` must belong to a Cloud project with the Maps JavaScript API enabled **and billing turned on**. Without billing Google renders a grey "This page can't load Google Maps correctly" overlay, so `/api/maps/status` probes the key (cached 10 min) and the map component shows an unavailable panel instead. There is no third-party map fallback — Google Maps is the only provider. Settings → Map Setup can hide map features entirely; search, filters, directory cards and booking are unaffected.
 20. **Mobile API keys are stored in the JSON store, not env.** Rotating/revoking in Admin → Settings → Mobile App takes effect immediately; usage counters are per-process memory and reset on restart. The API trusts `x-api-key` — serve it only over HTTPS and treat a leaked key as full deployment access (revoke + rotate).
 

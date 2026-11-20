@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowUpRight,
+  BadgeCheck,
   BarChart3,
   Building2,
   CalendarCheck,
@@ -296,7 +297,16 @@ export default function AdminDashboardPage() {
 
   // Settings sub-tabs & served-country drafts
   const [settingsSubTab, setSettingsSubTab] = useState<
-    'fees' | 'payments' | 'units' | 'countries' | 'locations' | 'security' | 'sms' | 'map' | 'mobile'
+    | 'fees'
+    | 'payments'
+    | 'units'
+    | 'countries'
+    | 'locations'
+    | 'security'
+    | 'verification'
+    | 'sms'
+    | 'map'
+    | 'mobile'
   >('fees');
   const [newCountryCode, setNewCountryCode] = useState('');
   const [newCountryName, setNewCountryName] = useState('');
@@ -4043,6 +4053,7 @@ export default function AdminDashboardPage() {
                   { id: 'countries' as const, label: 'Countries to Serve', icon: Globe2 },
                   { id: 'locations' as const, label: 'Local Addresses', icon: MapPin },
                   { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
+                  { id: 'verification' as const, label: 'Customer Verification', icon: BadgeCheck },
                   { id: 'sms' as const, label: 'SMS & OTP', icon: MessageCircle },
                   { id: 'map' as const, label: 'Map Setup', icon: MapPin },
                   { id: 'mobile' as const, label: 'Mobile App', icon: Smartphone },
@@ -5206,6 +5217,99 @@ export default function AdminDashboardPage() {
                   </section>
                 </div>
               )}
+
+              {settingsSubTab === 'verification' && (() => {
+                const mode = payload.settings.customerVerificationMode === 'either' ? 'either' : 'both';
+                const options = [
+                  {
+                    id: 'either' as const,
+                    title: 'Optional — one verified contact is enough',
+                    detail:
+                      'A customer can book once their email address OR their mobile number is verified. Customers with neither verified must still verify one before booking.',
+                  },
+                  {
+                    id: 'both' as const,
+                    title: 'Required — email and mobile must both be verified',
+                    detail:
+                      'Strictest setting. Booking stays locked until both the email address and the mobile number are confirmed with a one-time code.',
+                  },
+                ];
+                return (
+                  <div className="max-w-4xl space-y-5">
+                    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                            <BadgeCheck className="size-4 text-[#0E63B0]" />
+                            <span>Customer Contact Verification</span>
+                          </h2>
+                          <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                            Controls what a customer must verify before booking a service. The same
+                            rule applies on the website, the mobile app and every booking endpoint.
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
+                            mode === 'either'
+                              ? 'bg-sky-50 text-sky-700'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {mode === 'either' ? 'Optional (either)' : 'Required (both)'}
+                        </span>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {options.map((option) => {
+                          const active = mode === option.id;
+                          return (
+                            <label
+                              key={option.id}
+                              className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-xs transition-colors ${
+                                active
+                                  ? 'border-[#0E63B0] bg-[#0E63B0]/5'
+                                  : 'border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="customer-verification-mode"
+                                checked={active}
+                                onChange={() =>
+                                  void runAdminMutation(
+                                    {
+                                      action: 'update_settings',
+                                      customerVerificationMode: option.id,
+                                    },
+                                    option.id === 'either'
+                                      ? 'Customer verification is now optional — one verified contact is enough.'
+                                      : 'Customer verification is now required — email and mobile must both be verified.'
+                                  )
+                                }
+                                className="mt-0.5"
+                              />
+                              <span>
+                                <strong className="block font-semibold text-[#0A1628]">
+                                  {option.title}
+                                </strong>
+                                <span className="mt-1 block text-slate-500">{option.detail}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-[11px] text-slate-600">
+                        Google sign-ups arrive with a verified email, so under
+                        <strong className="font-semibold text-[#0A1628]"> Optional </strong>
+                        they can book immediately; under
+                        <strong className="font-semibold text-[#0A1628]"> Required </strong>
+                        they still have to confirm their mobile number.
+                      </p>
+                    </section>
+                  </div>
+                );
+              })()}
 
               {settingsSubTab === 'security' && (() => {
                 const policy = payload.settings.twoFactorPolicy;

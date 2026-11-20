@@ -2037,57 +2037,62 @@ export default function ProfessionalDashboardPage() {
                   </div>
                 </div>
 
-                {/* Live GPS Location Capture */}
-                {payload.mapEnabled === false ? (
+                {/* GPS coordinates — also power the public "Get Direction" link */}
+                {payload.mapEnabled === false && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
-                    Map features are disabled by the administrator. Your address details are still
-                    saved and customers can find you through search and filters.
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-[#0A1628]">Map Coordinates</p>
-                        <p className="text-[11px] text-slate-500">
-                          Use device GPS to lock your exact storefront coordinates on the live map.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleGetCurrentLocation}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
-                      >
-                        <LocateFixed className="size-3.5" />
-                        <span>Get Current Location</span>
-                      </button>
-                    </div>
-                    {gpsStatus && <p className="text-xs font-medium text-[#0E63B0]">{gpsStatus}</p>}
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-500">
-                          Latitude
-                        </label>
-                        <input
-                          type="text"
-                          value={bizLat}
-                          onChange={(e) => setBizLat(e.target.value)}
-                          className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-500">
-                          Longitude
-                        </label>
-                        <input
-                          type="text"
-                          value={bizLng}
-                          onChange={(e) => setBizLng(e.target.value)}
-                          className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
-                        />
-                      </div>
-                    </div>
+                    Map features are disabled by the administrator. Your address and coordinates are
+                    still saved, and customers can reach you through the “Get Direction” button,
+                    search and filters.
                   </div>
                 )}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-[#0A1628]">Map Coordinates</p>
+                      <p className="text-[11px] text-slate-500">
+                        Pin your exact storefront. Customers use these coordinates for the
+                        “Get Direction” button (Google Maps) on your public page.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleGetCurrentLocation}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                    >
+                      <LocateFixed className="size-3.5" />
+                      <span>Get Current Location</span>
+                    </button>
+                  </div>
+                  {gpsStatus && <p className="text-xs font-medium text-[#0E63B0]">{gpsStatus}</p>}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">
+                        Latitude
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="27.7172"
+                        value={bizLat}
+                        onChange={(e) => setBizLat(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">
+                        Longitude
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="85.3240"
+                        value={bizLng}
+                        onChange={(e) => setBizLng(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
 
                 <button
                   type="submit"

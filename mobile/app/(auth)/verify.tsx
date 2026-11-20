@@ -12,8 +12,9 @@ import { homeRouteForRole } from '@/lib/routing';
 import { colors, radius, spacing, typography } from '@/lib/theme';
 
 /**
- * Booking is only allowed once both the email address and mobile number are
- * verified — the API enforces it, and this screen explains and resolves it.
+ * Booking is only allowed once the customer satisfies the admin's verification
+ * policy (one verified contact, or both) — the API enforces it, and this screen
+ * explains and resolves it.
  */
 export default function VerifyScreen() {
   const { me, user, refresh, signOut } = useAuth();
@@ -22,6 +23,7 @@ export default function VerifyScreen() {
 
   const emailVerified = me?.verification.email.verified ?? user?.emailVerified ?? false;
   const phoneVerified = me?.verification.phone.verified ?? user?.phoneVerified ?? false;
+  const eitherMode = me?.verification.mode === 'either';
 
   const openWeb = async () => {
     setMessage(null);
@@ -51,13 +53,18 @@ export default function VerifyScreen() {
         </View>
         <Text style={styles.title}>Verification required</Text>
         <Text style={styles.subtitle}>
-          ReserveMe only lets verified customers book services. Verify both your email address and
-          mobile number to unlock booking.
+          ReserveMe only lets verified customers book services.{' '}
+          {eitherMode
+            ? 'Verify your email address or your mobile number to unlock booking.'
+            : 'Verify both your email address and mobile number to unlock booking.'}
         </Text>
       </View>
 
       <Card style={styles.statusCard}>
-        <SectionHeader title="Your verification" subtitle="Both checks are required" />
+        <SectionHeader
+          title="Your verification"
+          subtitle={eitherMode ? 'One check is enough' : 'Both checks are required'}
+        />
         <StatusRow
           icon="mail"
           label="Email address"

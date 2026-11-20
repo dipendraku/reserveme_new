@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { isEmailConfigured, sendTransactionalEmail } from './email.server';
 import { normalizeNepaliMobile, resolveSmsConfig, sendSms } from './sms.server';
 import { bumpStoreVersion, getStore, syncUserToSupabase } from './store.server';
-import type { UserAccount } from './types';
+import type { CustomerVerificationMode, UserAccount } from './types';
 
 export type VerificationChannel = 'email' | 'phone';
 
@@ -36,7 +36,14 @@ function keyFor(userId: string, channel: VerificationChannel): string {
   return `${channel}:${userId}`;
 }
 
+/**
+ * Booking gate for customers. The admin picks the policy:
+ *   `either` → one verified contact (email or mobile) is enough;
+ *   `both`   → the email and the mobile must both be verified.
+ */
 export function isCustomerVerified(user: UserAccount): boolean {
+  const mode = getStore().settings.customerVerificationMode ?? 'both';
+  if (mode === 'either') return user.emailVerified === true || user.phoneVerified === true;
   return user.emailVerified === true && user.phoneVerified === true;
 }
 
@@ -44,6 +51,9 @@ export interface VerificationSummary {
   email: { value: string; verified: boolean };
   phone: { value: string; verified: boolean };
   bothVerified: boolean;
+  /** True when the customer satisfies the admin's verification policy. */
+  satisfied: boolean;
+  mode: CustomerVerificationMode;
   emailDeliveryConfigured: boolean;
   smsConfigured: boolean;
   smsEnabled: boolean;
@@ -51,14 +61,27 @@ export interface VerificationSummary {
 
 export function getVerificationSummary(user: UserAccount): VerificationSummary {
   const sms = resolveSmsConfig();
+  const mode = getStore().settings.customerVerificationMode ?? 'both';
+  const emailVerified = user.emailVerified === true;
+  const phoneVerified = user.phoneVerified === true;
   return {
-    email: { value: user.email, verified: user.emailVerified === true },
-    phone: { value: user.phone, verified: user.phoneVerified === true },
-    bothVerified: isCustomerVerified(user),
+    email: { value: user.email, verified: emailVerified },
+    phone: { value: user.phone, verified: phoneVerified },
+    bothVerified: emailVerified && phoneVerified,
+    satisfied: mode === 'either' ? emailVerified || phoneVerified : emailVerified && phoneVerified,
+    mode,
     emailDeliveryConfigured: isEmailConfigured(),
     smsConfigured: sms.configured && sms.settings.otpEnabled,
     smsEnabled: sms.settings.enabled,
   };
+}
+
+/** Human-readable requirement for the current admin policy. */
+export function verificationRequirementMessage(): string {
+  const mode = getStore().settings.customerVerificationMode ?? 'both';
+  return mode === 'either'
+    ? 'Verify your email address or your mobile number before booking a service.'
+    : 'Verify both your email address and your mobile number before booking a service.';
 }
 
 export function clearVerificationCode(userId: string, channel: VerificationChannel): void {

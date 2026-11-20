@@ -187,7 +187,7 @@ export default function BookScreen() {
     );
   }
 
-  const needsVerification = user?.role === 'customer' && me?.verification.bothVerified === false;
+  const needsVerification = user?.role === 'customer' && me?.verification.satisfied === false;
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom', 'left', 'right']}>
