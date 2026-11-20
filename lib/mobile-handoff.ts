@@ -52,3 +52,41 @@ export function mobileHandoffPath(params: MobileAuthParams | null): string | nul
 export function isHandoffPath(path: string | null): boolean {
   return Boolean(path && path.startsWith(MOBILE_HANDOFF_PATH));
 }
+
+const PENDING_STORAGE_KEY = 'reserveme:pending-mobile-auth';
+
+/**
+ * Remembers the mobile hand-off intent for this tab. If the OAuth provider sends
+ * the browser back to a different path than `/auth/callback`, the callback can
+ * still find out where to hand the app's session over.
+ */
+export function rememberMobileAuth(params: MobileAuthParams | null): void {
+  if (!params || typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(params));
+  } catch {
+    /* private mode — the ?next= parameter still covers the normal path */
+  }
+}
+
+export function recallMobileAuth(): MobileAuthParams | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MobileAuthParams>;
+    if (typeof parsed.key !== 'string' || !parsed.key) return null;
+    return { key: parsed.key, returnUrl: typeof parsed.returnUrl === 'string' ? parsed.returnUrl : '' };
+  } catch {
+    return null;
+  }
+}
+
+export function forgetMobileAuth(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}

@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { BrandLogo } from '@/components/brand-logo';
+import { forgetMobileAuth } from '@/lib/mobile-handoff';
 import type { UserRole } from '@/lib/types';
 
 const ROLE_LABEL: Record<UserRole, string> = {
@@ -63,6 +64,8 @@ function HandoffContent() {
         token: String(data.token),
         role: (data.role as UserRole) ?? 'customer',
       };
+      // The hand-off intent is spent — a later Google return must not reuse it.
+      forgetMobileAuth();
 
       const bridge = (
         window as unknown as {

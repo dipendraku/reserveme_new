@@ -18,8 +18,10 @@ import {
   parseHandoffMessage,
   pollHandoff,
   readHandoffTokenFromUrl,
+  remapLoopbackUrl,
   type WebAuthMode,
 } from '@/lib/auth/web-auth';
+import { getCredentials } from '@/lib/api/client';
 import { colors, radius, spacing, typography } from '@/lib/theme';
 
 const TITLES: Record<WebAuthMode, string> = {
@@ -43,6 +45,19 @@ interface WebAuthSheetProps {
   handoffId: string;
   onClose: () => void;
   onAuthenticated: (token: string) => void;
+  /** Called when the flow lands on a site this build cannot read (config problem). */
+  onIssue?: (message: string) => void;
+}
+
+/** Hosts that legitimately appear while signing in. */
+const PROVIDER_HOSTS = /(^|\.)(google\.com|gstatic\.com|googleusercontent\.com|supabase\.co)$/i;
+
+function urlHost(url: string): string | null {
+  try {
+    return new URL(url).host;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -61,10 +76,24 @@ export function WebAuthSheet({
   handoffId,
   onClose,
   onAuthenticated,
+  onIssue,
 }: WebAuthSheetProps) {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
+  /** A URL the sheet navigated to instead of the one it started on. */
+  const [override, setOverride] = useState<{ base: string; uri: string } | null>(null);
   const handled = useRef(false);
+  const reportedForeign = useRef<string | null>(null);
+  const { origin } = getCredentials();
+  const ourHost = urlHost(origin) ?? '';
+  const baseUri = buildWebAuthUrl(mode, { handoffId });
+  const uri = override && override.base === baseUri ? override.uri : baseUri;
+
+  const goTo = (next: string) => {
+    setFailed(null);
+    setLoading(true);
+    setOverride({ base: baseUri, uri: next });
+  };
 
   const finish = useCallback(
     (token: string | null | undefined) => {
@@ -105,12 +134,26 @@ export function WebAuthSheet({
 
   const handleUrl = (url: string) => {
     finish(readHandoffTokenFromUrl(url));
+
+    // OAuth returned somewhere this build cannot read (usually because the dev
+    // origin is missing from Supabase's Redirect URLs). Tell the user instead of
+    // leaving them stranded on a web page that will never reach the app.
+    const host = urlHost(url);
+    if (!host || host === ourHost || PROVIDER_HOSTS.test(host)) return;
+    if (reportedForeign.current === host || handled.current) return;
+    reportedForeign.current = host;
+    onIssue?.(
+      `Sign-in finished on ${host}, which this app can't read. Add ${origin}/auth/callback to Supabase → Authentication → URL Configuration → Redirect URLs, then try again.`
+    );
+    onClose();
   };
 
   const close = () => {
     handled.current = false;
+    reportedForeign.current = null;
     setFailed(null);
     setLoading(true);
+    setOverride(null);
     onClose();
   };
 
@@ -144,7 +187,7 @@ export function WebAuthSheet({
         ) : (
           <View style={styles.webWrap}>
             <WebView
-              source={{ uri: buildWebAuthUrl(mode, { handoffId }) }}
+              source={{ uri }}
               userAgent={BROWSER_USER_AGENT}
               originWhitelist={['*']}
               sharedCookiesEnabled
@@ -153,6 +196,13 @@ export function WebAuthSheet({
               javaScriptEnabled
               onMessage={(event) => handleMessage(event.nativeEvent.data)}
               onShouldStartLoadWithRequest={(request) => {
+                // Supabase's Site-URL fallback often points at `localhost`, which
+                // is the phone itself — re-point it at the origin we can reach.
+                const remapped = remapLoopbackUrl(request.url, origin);
+                if (remapped) {
+                  goTo(remapped);
+                  return false;
+                }
                 handleUrl(request.url);
                 return true;
               }}
@@ -160,12 +210,26 @@ export function WebAuthSheet({
                 if (!state.loading) handleUrl(state.url);
               }}
               onLoadEnd={() => setLoading(false)}
-              onError={(event) =>
+              onError={(event) => {
+                const target = event.nativeEvent.url || '';
+                const remapped = remapLoopbackUrl(target, origin);
+                if (remapped && remapped !== uri) {
+                  goTo(remapped);
+                  return;
+                }
+                const host = urlHost(target);
+                const description =
+                  event.nativeEvent.description || 'Check your network connection and try again.';
+                const loopback = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|$)/i.test(host ?? '');
                 setFailed(
-                  event.nativeEvent.description ||
-                    'Check the API connection settings and your network.'
-                )
-              }
+                  host && host !== ourHost
+                    ? loopback
+                      ? `${description}\n\nThe sign-in page tried to open ${host}, which is this phone — not your server. Point the app at your computer's Wi-Fi address in API connection settings.`
+                      : `${description}\n\nThe sign-in page tried to open ${host}, which this phone cannot reach.`
+                    : description
+                );
+                setLoading(false);
+              }}
               style={styles.web}
             />
             {loading ? (

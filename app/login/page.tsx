@@ -14,6 +14,7 @@ import {
   isHandoffPath,
   mobileHandoffPath,
   readMobileAuthParams,
+  rememberMobileAuth,
   withMobileAuth,
 } from '@/lib/mobile-handoff';
 import type { UserRole } from '@/lib/types';
@@ -80,6 +81,12 @@ function LoginContent() {
   const autoGoogle = searchParams.get('google') === '1';
   const googleConfigured = isSupabaseClientConfigured();
   const autoGoogleStarted = useRef(false);
+
+  // Keeps the hand-off intent for this tab so an OAuth return that lands on a
+  // different path can still hand the session to the app.
+  useEffect(() => {
+    rememberMobileAuth(mobileAuth);
+  }, [mobileAuth]);
 
   useEffect(() => {
     if (!autoGoogle || !googleConfigured || autoGoogleStarted.current) return;

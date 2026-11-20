@@ -5,8 +5,13 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandLogo } from '@/components/brand-logo';
 import { useAppSession } from '@/components/app-providers';
-import { completeGoogleSignIn, safeRedirectPath } from '@/lib/supabase-oauth';
+import {
+  completeGoogleSignIn,
+  completeImplicitSignIn,
+  safeRedirectPath,
+} from '@/lib/supabase-oauth';
 import { storePendingLoginChallenge } from '@/lib/login-challenge-store';
+import { mobileHandoffPath, recallMobileAuth } from '@/lib/mobile-handoff';
 import type { UserRole } from '@/lib/types';
 
 const ROLE_HOME: Record<UserRole, string> = {
@@ -27,7 +32,9 @@ function CallbackContent() {
     handled.current = true;
 
     const code = searchParams.get('code');
-    const next = safeRedirectPath(searchParams.get('next'));
+    // A registered redirect keeps `next`; a Site-URL fallback loses it, so fall
+    // back to the hand-off intent remembered by the login page.
+    const next = safeRedirectPath(searchParams.get('next')) ?? mobileHandoffPath(recallMobileAuth());
     const providerError =
       searchParams.get('error_description') ?? searchParams.get('error');
 
@@ -40,13 +47,17 @@ function CallbackContent() {
         );
         return;
       }
-      if (!code) {
-        setError('Google sign-in did not return an authorization code. Please try again.');
-        return;
-      }
 
       try {
-        const accessToken = await completeGoogleSignIn(code);
+        // PKCE code normally; `#access_token` when Supabase fell back to its Site URL.
+        const accessToken = code
+          ? await completeGoogleSignIn(code)
+          : await completeImplicitSignIn(window.location.hash);
+        if (!accessToken) {
+          setError('Google sign-in did not return an authorization code. Please try again.');
+          return;
+        }
+
         const res = await fetch('/api/auth/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

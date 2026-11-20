@@ -286,6 +286,11 @@ export default function SignInScreen() {
         handoffId={handoffId}
         onClose={() => setWebVisible(false)}
         onAuthenticated={(token) => void handleHandoff(token)}
+        onIssue={(message) => {
+          setWebVisible(false);
+          setBusy(false);
+          setError(message);
+        }}
       />
     </View>
   );

@@ -47,6 +47,23 @@ export function canUseWebAuth(): boolean {
   return apiKey.trim().length > 0;
 }
 
+/** `http://localhost:3000`, `http://127.0.0.1:3000`, `[::1]` — never reachable from a phone. */
+const LOOPBACK_ORIGIN = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?=[/?#]|$)/i;
+
+/**
+ * Supabase redirects the browser to the project's Site URL when the requested
+ * redirect URL is not allow-listed. A Site URL of `http://localhost:3000` points
+ * at the phone itself, so the flow dies with `ERR_CONNECTION_REFUSED`. The dev
+ * server answers on both hosts, so re-point that return at the origin this app
+ * talks to — where the PKCE verifier is stored — and the sign-in still completes.
+ */
+export function remapLoopbackUrl(url: string, apiOrigin: string): string | null {
+  if (!LOOPBACK_ORIGIN.test(url)) return null;
+  const origin = apiOrigin.replace(/\/+$/, '');
+  if (!origin || LOOPBACK_ORIGIN.test(origin)) return null;
+  return url.replace(LOOPBACK_ORIGIN, () => origin);
+}
+
 export interface WebAuthResult {
   token: string;
   role?: string;

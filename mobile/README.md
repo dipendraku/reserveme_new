@@ -106,6 +106,15 @@ The hand-off flow:
 > Google sign-in runs inside an in-app browser with a Chrome user-agent, because Google
 > rejects the default embedded WebView UA (`disallowed_useragent`).
 
+> **Google needs one dashboard setting.** Supabase only returns the browser to a URL listed
+> under **Authentication → URL Configuration → Redirect URLs**. When the app origin is not
+> listed, Supabase falls back to the project's **Site URL** and the app never sees the
+> session. Add `<app origin>/auth/callback` (for example
+> `http://192.168.0.100:3000/auth/callback`, or `http://192.168.0.100:3000/**`) once. Even
+> then, the site's OAuth-return relay forwards a misplaced `?code=`/`#access_token=` landing
+> to `/auth/callback` and remembers the mobile hand-off intent, so a Site-URL fallback that
+> stays on the same origin still signs the app in.
+
 ## 3.1 Home
 
 The customer home is built for a phone, not a reflowed website: profile avatar and greeting,
@@ -181,6 +190,23 @@ webview blocks all of them, close the sheet and sign in again. The channels are:
 2. it navigates to `/auth/mobile-complete?token=…`, which the sheet intercepts;
 3. the sheet polls `/api/auth/mobile-handoff?handoffId=…` for a token the page stashed
    (works even when messages and navigations are swallowed).
+
+If you see **"Sign-in finished on &lt;host&gt;, which this app can't read"**, the Google
+round trip left your instance entirely: Supabase redirected to its Site URL instead of
+`<app origin>/auth/callback`. Fix it once in **Supabase → Authentication → URL
+Configuration**: add `<app origin>/auth/callback` to **Redirect URLs** and keep **Site URL**
+on the instance you are testing.
+
+### Google sign-in lands on the website home page
+
+That is the Site-URL fallback described above. Two things make it survivable:
+
+- A **Site URL of `http://localhost:3000`** is the common dev default. The phone cannot open
+  `localhost`, so the app rewrites that return to the origin in **API connection settings**
+  (same server, same PKCE storage) and the sign-in still completes.
+- When the fallback host is a *different* origin, the app cannot read that session by design —
+  register the app origin in Supabase, or point `EXPO_PUBLIC_API_ORIGIN` at the deployment
+  whose Site URL is listed (API keys are per deployment).
 
 ### "API key not accepted"
 

@@ -3,6 +3,7 @@
 import React from 'react';
 import { usePathname } from 'next/navigation';
 import { AuthBrandBar } from '@/components/auth-brand-bar';
+import { AuthReturnRelay } from '@/components/auth-return-relay';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
 
@@ -35,12 +36,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? '/';
 
   if (isFullscreenRoute(pathname)) {
-    return <>{children}</>;
+    return (
+      <>
+        <AuthReturnRelay />
+        {children}
+      </>
+    );
   }
 
   if (isAuthRoute(pathname)) {
     return (
       <>
+        <AuthReturnRelay />
         <AuthBrandBar />
         <main className="flex-1">{children}</main>
       </>
@@ -49,6 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <AuthReturnRelay />
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />

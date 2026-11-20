@@ -18,6 +18,9 @@ function describeAuthError(message: string): string {
   if (/redirect.*not allowed|url.*not allowed/i.test(message)) {
     return 'This app URL is not allowed by Supabase. Add the app origin plus /auth/callback to Authentication → URL Configuration → Redirect URLs.';
   }
+  if (/flow state|code verifier|non-empty/i.test(message)) {
+    return 'Google sign-in could not be verified in this browser. Supabase returned you to a different host than the one that started the sign-in — add this origin + /auth/callback to Authentication → URL Configuration → Redirect URLs, then start again from here.';
+  }
   return message;
 }
 
@@ -70,5 +73,30 @@ export async function completeGoogleSignIn(code: string): Promise<string> {
 
   const accessToken = data.session?.access_token;
   if (!accessToken) throw new Error('Google sign-in did not return a session. Please try again.');
+  return accessToken;
+}
+
+/**
+ * Implicit flow return (`#access_token=…`) — Supabase uses it when the redirect
+ * target falls back to the Site URL. The tokens are already in the URL, so no
+ * code exchange is needed, only adoption into the browser client.
+ */
+export async function completeImplicitSignIn(
+  hash: string
+): Promise<string | null> {
+  if (!/access_token=/.test(hash)) return null;
+  const supabase = getSupabaseBrowserClient();
+  if (!supabase) throw new Error('Supabase is not configured for this deployment.');
+
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const accessToken = params.get('access_token');
+  const refreshToken = params.get('refresh_token');
+  if (!accessToken || !refreshToken) return null;
+
+  const { error } = await supabase.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
+  if (error) throw new Error(describeAuthError(error.message));
   return accessToken;
 }
