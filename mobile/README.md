@@ -73,7 +73,34 @@ npm run typecheck  # tsc --noEmit
 npm run export     # production Android bundle (dist/)
 ```
 
-## 3. Demo accounts
+## 3. Sign-in
+
+The login screen mirrors the website card (logo + "Sign In", email/password with a
+forgot-password link, "Continue with Google", and the create-account link). All three
+links hand off to the **website's own screens**, so nothing diverges from the web product:
+
+| Action | Where it goes |
+| --- | --- |
+| **Sign In with Password** | Mobile API `POST /auth/login` (stays in the app) |
+| **Continue with Google** | Website `/login` (Google OAuth) then `/auth/mobile-handoff` |
+| **Forgot password?** | Website `/forgot-password` (email OTP reset) |
+| **Create a Customer account** | Website `/signup` |
+
+The hand-off flow:
+
+1. The app opens the site with `?mobile=1&key=<api key>&return=<app url>`.
+2. After a successful sign-in the site sends the user to `/auth/mobile-handoff`.
+3. That page exchanges the web session cookie for a mobile token
+   (`POST /api/auth/mobile-handoff`, guarded by the API key **and** the cookie) and returns it:
+   - native → `window.ReactNativeWebView.postMessage({ token })` back into the WebView;
+   - browser preview → redirect to `<app url>?token=…&role=…`, read on next boot.
+4. The app stores the token, calls `/me`, and routes by role: **customer → Discover**,
+   **professional → Business cockpit**, **admin → Overview**.
+
+> Google sign-in runs inside an in-app WebView with a browser user-agent, because Google
+> rejects the default embedded WebView UA (`disallowed_useragent`).
+
+## 4. Demo accounts
 
 Password for every seeded account: `Reserve123!`
 
@@ -83,7 +110,7 @@ Password for every seeded account: `Reserve123!`
 | Professional | `elena@ateliervance.com` |
 | Admin | `admin@reserveme.org` (password set in the web admin console) |
 
-## 4. Architecture
+## 5. Architecture
 
 ```
 app/                 expo-router screens (file-based routing)
@@ -108,7 +135,7 @@ Rules that keep the app consistent with the API:
 - A customer can only book when both email and mobile are verified (enforced by the API).
 - `mapEnabled: false` hides map affordances but keeps search, filters and lists working.
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 ### "Server unreachable" in Expo Go
 
@@ -142,9 +169,10 @@ connection settings. `503` means mobile access is switched off for that deployme
 An administrator disabled mobile access (or revoked the key). Re-enable it in the admin
 console; the app retries with **Try again**.
 
-## 6. Regenerating brand assets
+## 7. Regenerating brand assets
 
 ```bash
+
 python scripts/generate-brand-assets.py
 ```
 

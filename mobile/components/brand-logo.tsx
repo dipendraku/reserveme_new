@@ -1,5 +1,4 @@
-import { Image } from 'expo-image';
-import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { Image, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { APP_NAME } from '@/lib/config';
 import { colors, radius, shadow, typography } from '@/lib/theme';
@@ -34,8 +33,7 @@ export function BrandLogo({ size = 32, style, onDark = false }: BrandLogoProps) 
       <Image
         source={logoSource}
         style={{ width: size * 0.92, height: size * 0.92 }}
-        contentFit="contain"
-        transition={120}
+        resizeMode="contain"
         accessibilityLabel={`${APP_NAME} logo`}
       />
     </View>

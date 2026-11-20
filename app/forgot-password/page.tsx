@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Eye, EyeOff, Lock, Mail, RefreshCw, Send, ShieldCheck } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { BrandLogo } from '@/components/brand-logo';
+import { readMobileAuthParams, withMobileAuth } from '@/lib/mobile-handoff';
 import { withLoading } from '@/lib/loading-bus';
 
 const OTP_LENGTH = 6;
@@ -107,6 +109,18 @@ function OtpField({
 }
 
 export default function ForgotPasswordPage() {
+  return (
+    <Suspense fallback={<div className="min-h-[60vh] bg-[#F8FAFC]" />}>
+      <ResetPasswordContent />
+    </Suspense>
+  );
+}
+
+function ResetPasswordContent() {
+  // Keep the mobile app hand-off params alive across "back to sign in" links.
+  const searchParams = useSearchParams();
+  const mobileAuth = readMobileAuthParams(searchParams);
+  const signInHref = withMobileAuth('/login', mobileAuth);
   const [step, setStep] = useState<'email' | 'code' | 'done'>('email');
   const [email, setEmail] = useState('');
   const [digits, setDigits] = useState<string[]>(() => Array.from({ length: OTP_LENGTH }, () => ''));
@@ -261,7 +275,7 @@ export default function ForgotPasswordPage() {
               Your password has been reset successfully. You can now sign in.
             </p>
             <Link
-              href="/login"
+              href={signInHref}
               className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0]"
             >
               Return to Sign In
@@ -297,7 +311,7 @@ export default function ForgotPasswordPage() {
             </button>
 
             <div className="pt-2 text-center">
-              <Link href="/login" className="text-xs font-semibold text-[#0E63B0] hover:underline">
+              <Link href={signInHref} className="text-xs font-semibold text-[#0E63B0] hover:underline">
                 <span className="inline-flex items-center gap-1">
                   <ArrowLeft className="size-3.5" />
                   Back to Sign In
@@ -409,7 +423,7 @@ export default function ForgotPasswordPage() {
             </div>
 
             <div className="text-center">
-              <Link href="/login" className="text-xs font-semibold text-[#0E63B0] hover:underline">
+              <Link href={signInHref} className="text-xs font-semibold text-[#0E63B0] hover:underline">
                 <span className="inline-flex items-center gap-1">
                   <ArrowLeft className="size-3.5" />
                   Back to Sign In

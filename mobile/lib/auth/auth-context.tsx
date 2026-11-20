@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, getCredentials, setCredentials } from '@/lib/api/client';
 import type { MeResponse, MobileUser, UserRole } from '@/lib/api/types';
+import { consumeBrowserAuthToken } from '@/lib/auth/web-auth';
 import { DEFAULT_API_KEY, DEFAULT_API_ORIGIN } from '@/lib/config';
 import {
   clearConnection,
@@ -34,6 +35,8 @@ interface AuthContextValue {
   usingBundledKey: boolean;
   bootError: string | null;
   signIn: (email: string, password: string) => Promise<SignInResult>;
+  /** Completes a website sign-in (Google / password) that handed back a token. */
+  signInWithToken: (token: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
   /** Re-runs the health probe + session restore (used by the boot error screen). */
@@ -111,6 +114,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Browser preview: /auth/mobile-handoff bounces back with ?token=… — adopt it
+    // before falling back to the stored session.
+    const handedBack = consumeBrowserAuthToken();
+    if (handedBack) {
+      await saveToken(handedBack.token);
+      setCredentials({ token: handedBack.token });
+      try {
+        const nextMe = await api.me();
+        applySession(nextMe);
+        return;
+      } catch {
+        await clearToken();
+        setCredentials({ token: null });
+      }
+    }
+
     const token = await loadToken();
     if (!token) {
       clearSessionState();
@@ -165,6 +184,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { ok: false, error: error.message };
         }
         return { ok: false, error: 'Sign in failed. Please try again.' };
+      }
+    },
+    [applySession]
+  );
+
+  const signInWithToken = useCallback<AuthContextValue['signInWithToken']>(
+    async (handedBackToken) => {
+      await saveToken(handedBackToken);
+      setCredentials({ token: handedBackToken });
+      try {
+        const nextMe = await api.me();
+        applySession(nextMe);
+        return {
+          ok: true,
+          verificationRequired: nextMe.verification.bothVerified === false,
+          role: nextMe.user.role,
+        };
+      } catch (error) {
+        await clearToken();
+        setCredentials({ token: null });
+        return {
+          ok: false,
+          error:
+            error instanceof ApiError ? error.message : 'Could not complete sign-in. Please try again.',
+        };
       }
     },
     [applySession]
@@ -238,6 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       usingBundledKey: getCredentials().apiKey === DEFAULT_API_KEY,
       bootError,
       signIn,
+      signInWithToken,
       signOut,
       refresh,
       retryConnection,
@@ -251,6 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connection,
       bootError,
       signIn,
+      signInWithToken,
       signOut,
       refresh,
       retryConnection,

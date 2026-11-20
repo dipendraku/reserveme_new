@@ -10,6 +10,12 @@ import { withLoading } from '@/lib/loading-bus';
 import { isSupabaseClientConfigured } from '@/lib/supabase.client';
 import { safeRedirectPath, startGoogleSignIn } from '@/lib/supabase-oauth';
 import { takePendingLoginChallenge } from '@/lib/login-challenge-store';
+import {
+  isHandoffPath,
+  mobileHandoffPath,
+  readMobileAuthParams,
+  withMobileAuth,
+} from '@/lib/mobile-handoff';
 import type { UserRole } from '@/lib/types';
 
 function GoogleGlyph({ className = 'size-4' }: { className?: string }) {
@@ -59,6 +65,16 @@ function LoginContent() {
   const [otp, setOtp] = useState('');
   const [resendIn, setResendIn] = useState(0);
 
+  // Mobile app hand-off: the app opens this page with ?mobile=1&key=… and expects
+  // to be sent to /auth/mobile-handoff once the account is authenticated.
+  const mobileAuth = readMobileAuthParams(searchParams);
+  const nextParam = safeRedirectPath(searchParams.get('next'));
+  const handoffTarget = mobileAuth
+    ? mobileHandoffPath(mobileAuth)
+    : isHandoffPath(nextParam)
+      ? nextParam
+      : null;
+
   useEffect(() => {
     if (resendIn <= 0) return;
     const timer = setTimeout(() => setResendIn((value) => value - 1), 1000);
@@ -87,6 +103,10 @@ function LoginContent() {
 
   const finishLogin = async (role: UserRole) => {
     await refreshSession();
+    if (handoffTarget) {
+      router.replace(handoffTarget);
+      return;
+    }
     router.push(role === 'admin' ? '/admin' : role === 'professional' ? '/dashboard' : '/customer');
   };
 
@@ -202,7 +222,9 @@ function LoginContent() {
     setLoading(true);
     try {
       // Full-page redirect inside this tab — no pop-up window is opened.
-      await withLoading(() => startGoogleSignIn(safeRedirectPath(searchParams.get('next'))));
+      await withLoading(() =>
+        startGoogleSignIn(handoffTarget ?? safeRedirectPath(searchParams.get('next')))
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
       setLoading(false);
@@ -320,7 +342,7 @@ function LoginContent() {
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-semibold text-slate-600">Password</label>
                   <Link
-                    href="/forgot-password"
+                    href={withMobileAuth('/forgot-password', mobileAuth)}
                     className="text-xs font-medium text-[#0E63B0] hover:underline"
                   >
                     Forgot password?
@@ -381,7 +403,10 @@ function LoginContent() {
         {!challenge && (
           <p className="text-center text-xs text-slate-500">
             New to ReserveMe?{' '}
-            <Link href="/signup" className="font-semibold text-[#0E63B0] hover:underline">
+            <Link
+              href={withMobileAuth('/signup', mobileAuth)}
+              className="font-semibold text-[#0E63B0] hover:underline"
+            >
               Create a Customer account
             </Link>
           </p>

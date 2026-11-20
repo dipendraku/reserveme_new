@@ -64,7 +64,10 @@ function CallbackContent() {
             name: String(data.name ?? ''),
             message: String(data.message ?? 'Enter your verification code.'),
           });
-          router.replace('/login?step=verify');
+          // Keep the mobile hand-off target so the code entry screen can finish it.
+          router.replace(
+            next ? `/login?step=verify&next=${encodeURIComponent(next)}` : '/login?step=verify'
+          );
           return;
         }
 

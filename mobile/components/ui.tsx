@@ -13,7 +13,7 @@ import {
 
 import { colors, radius, shadow, spacing, typography } from '@/lib/theme';
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'teal';
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'teal' | 'blue';
 
 interface ButtonProps {
   label: string;
@@ -73,6 +73,7 @@ const buttonPalettes: Record<ButtonVariant, { background: string; label: string;
   ghost: { background: 'transparent', label: colors.blue, border: 'transparent' },
   danger: { background: colors.dangerSoft, label: colors.danger, border: '#FECACA' },
   teal: { background: colors.teal, label: '#FFFFFF', border: colors.teal },
+  blue: { background: colors.blue, label: '#FFFFFF', border: colors.blue },
 };
 
 interface CardProps {

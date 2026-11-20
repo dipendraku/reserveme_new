@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Globe2, Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
+import { mobileHandoffPath, readMobileAuthParams, withMobileAuth } from '@/lib/mobile-handoff';
 import { withLoading } from '@/lib/loading-bus';
 
 interface PublicCountry {
@@ -18,8 +19,20 @@ interface PublicCountry {
 }
 
 export default function SignupPage() {
+  return (
+    <Suspense fallback={<div className="min-h-[60vh] bg-[#F8FAFC]" />}>
+      <SignupContent />
+    </Suspense>
+  );
+}
+
+function SignupContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshSession } = useAppSession();
+  // Mobile app hand-off: finish on /auth/mobile-handoff so the app gets a token.
+  const mobileAuth = readMobileAuthParams(searchParams);
+  const signInHref = withMobileAuth('/login', mobileAuth);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -98,6 +111,11 @@ export default function SignupPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create account.');
       await refreshSession();
+      const handoff = mobileHandoffPath(mobileAuth);
+      if (handoff) {
+        router.replace(handoff);
+        return;
+      }
       router.push('/customer');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Signup failed.');
@@ -291,7 +309,7 @@ export default function SignupPage() {
             <p className="font-semibold text-[#0A1628]">Are you a service Professional?</p>
             <p className="mt-0.5">
               Self-signup creates Customer accounts only. Professional studio login credentials or Customer-to-Professional upgrades are issued exclusively by an Administrator.{' '}
-              <Link href="/login" className="font-semibold text-[#0E63B0] hover:underline">
+              <Link href={signInHref} className="font-semibold text-[#0E63B0] hover:underline">
                 Sign in with issued credentials
               </Link>
               .
@@ -302,7 +320,7 @@ export default function SignupPage() {
         <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
           <span>
             Already registered?{' '}
-            <Link href="/login" className="font-semibold text-[#0E63B0] hover:underline">
+            <Link href={signInHref} className="font-semibold text-[#0E63B0] hover:underline">
               Sign in
             </Link>
           </span>

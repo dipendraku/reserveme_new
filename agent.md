@@ -82,7 +82,8 @@ app/                          Next.js App Router
   site.xml/route.ts           Custom XML sitemap (/site.xml)
   llms.txt/route.ts           Plain-text AI-crawler summary (/llms.txt)
   api/
-    auth/session/route.ts     Session GET/POST/DELETE (login/signup/reset/logout)
+  api/auth/session/route.ts     Session GET/POST/DELETE (login/signup/reset/logout)
+    auth/mobile-handoff/route.ts  Web session cookie → mobile user token (Google/app hand-off)
     bookings/route.ts         Booking list/create/update
     professionals/route.ts    Search/list professionals (ETag-cached)
     professionals/[id]/route.ts  One provider + reviews + slots
@@ -532,6 +533,7 @@ A separate, key-protected API surface so a native app can talk to this deploymen
 - **Usage counters**: in-memory per-process counters (`globalThis`) shown in the admin panel — total requests, last request time, last route. They reset on server restart.
 - **UI**: admin → Settings → **Mobile App** tab: on/off toggle, API base URL + copy, key reveal/copy, generate/rotate/revoke, usage stats and endpoint list.
 - **CORS**: `middleware.ts` answers `OPTIONS` preflights and adds `Access-Control-Allow-Origin: *` (plus the `x-api-key`/`x-user-token`/`Authorization` headers) for `/api/mobile/*`. Key auth never uses cookies, so any origin may call the API — this is what makes the Expo web preview and API consoles work.
+- **Browser → app hand-off**: `POST /api/auth/mobile-handoff` is **not** under `/api/mobile/*` (same-origin only) and requires both the mobile API key and a signed-in web session cookie. It returns an HMAC mobile token so Google sign-in (or any browser flow) can hand back to the app. `/login`, `/signup` and `/forgot-password` accept `?mobile=1&key=…&return=…` (see `lib/mobile-handoff.ts`): they forward to `/auth/mobile-handoff` on success, and their cross-links keep the params. `/auth/callback` preserves a pending hand-off target through the 2FA challenge.
 - **Contract details worth remembering**: provider detail returns `queueCount` and a `pricing` block resolved through `resolveCountryPricing(provider.country)` so the app's estimate equals the amount `createBookingForCustomer` charges.
 
 ### Mobile app (`mobile/`)
@@ -539,6 +541,7 @@ A separate, key-protected API surface so a native app can talk to this deploymen
 An Expo (React Native + TypeScript, expo-router) app that serves all three roles from one binary. It is excluded from the Next.js build (`tsconfig.json` + `eslint.config.mjs` ignore `mobile/`).
 
 - **Screens**: boot gate → sign-in → verification gate → role-based tabs (customer: Discover/Bookings; professional: + Cockpit/Share; admin: + Overview). Provider detail, booking checkout and the API connection editor live outside the tabs.
+- **Sign-in parity**: the login card mirrors `/login` (logo + "Sign In", email/password, "Forgot password?", "Continue with Google", "Create a Customer account") and every non-credential action opens the website's own screen through `lib/auth/web-auth.ts` + `components/auth/web-auth-sheet.tsx`. The site finishes at `/auth/mobile-handoff`, which swaps the web session cookie for a mobile token (`POST /api/auth/mobile-handoff`, guarded by the API key and the cookie) and returns it via `postMessage` (native WebView) or `?token=` (browser preview). The app then routes by role.
 - **Data**: `lib/api/client.ts` injects `x-api-key` and the bearer token, maps statuses to typed error kinds; `lib/api/hooks.ts` wraps TanStack Query. `401` signs out, `403 verificationRequired` routes to verification, `409` refreshes slots.
 - **Session**: `lib/auth/auth-context.tsx` probes `/health`, restores the token (`expo-secure-store`, `localStorage` on web), and refreshes `/me`. Sign-in returns the role so the app lands on the right home tab.
 - **Branding**: same navy/blue/teal palette and logo mark as the website; `components/brand-splash.tsx` (navy launch screen) and `components/brand-loader.tsx` (logo card + pulsing halo + "Loading…" pill) mirror the web `LoadingOverlay`.

@@ -1,37 +1,47 @@
 import { Feather } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { BrandWordmark } from '@/components/brand-logo';
+import { WebAuthSheet } from '@/components/auth/web-auth-sheet';
+import { BrandLogo } from '@/components/brand-logo';
+import { GoogleGlyph } from '@/components/google-glyph';
 import { Screen } from '@/components/screen';
-import { Card, Field, SectionHeader } from '@/components/ui';
 import { Button } from '@/components/ui';
 import { useAuth } from '@/lib/auth/auth-context';
-import { DEMO_ACCOUNTS, DEMO_PASSWORD_HINT } from '@/lib/config';
+import {
+  canUseWebAuth,
+  redirectToWebAuth,
+  type WebAuthMode,
+} from '@/lib/auth/web-auth';
 import { homeRouteForRole } from '@/lib/routing';
-import { colors, radius, spacing, typography } from '@/lib/theme';
+import { colors, radius, shadow, spacing, typography } from '@/lib/theme';
 
-const highlights = [
-  { icon: 'shield' as const, label: 'Verified specialists only' },
-  { icon: 'clock' as const, label: 'Live queue & average wait' },
-  { icon: 'calendar' as const, label: 'Instant confirmed bookings' },
-];
-
+/**
+ * Brand-focused sign-in that mirrors the website card: logo + "Sign In", the
+ * email/password form with a forgot-password link, and "Continue with Google".
+ * Google (and account creation / password reset) run the website flow so the
+ * app never diverges from the web product.
+ */
 export default function SignInScreen() {
-  const { status, user, signIn, bootError } = useAuth();
+  const { status, user, signIn, signInWithToken } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [reveal, setReveal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [webMode, setWebMode] = useState<WebAuthMode>('sign-in');
+  const [webVisible, setWebVisible] = useState(false);
 
   if (status === 'signedIn') {
     return <Redirect href={homeRouteForRole(user?.role)} />;
   }
 
-  const submit = async () => {
+  const goHome = (role: Parameters<typeof homeRouteForRole>[0], verificationRequired?: boolean) => {
+    router.replace(verificationRequired ? '/(auth)/verify' : homeRouteForRole(role));
+  };
+
+  const submitPassword = async () => {
     if (!email.trim() || !password) {
       setError('Enter your email and password to continue.');
       return;
@@ -44,65 +54,48 @@ export default function SignInScreen() {
       setError(result.error ?? 'Sign in failed.');
       return;
     }
-    router.replace(result.verificationRequired ? '/(auth)/verify' : homeRouteForRole(result.role));
+    goHome(result.role, result.verificationRequired);
   };
 
-  const connectionIssue =
-    status === 'disabled' || status === 'invalidKey' || status === 'unreachable' ? bootError : null;
+  const openWebAuth = (mode: WebAuthMode) => {
+    if (!canUseWebAuth()) {
+      setError('Add the mobile API key under connection settings first.');
+      return;
+    }
+    setError(null);
+    if (Platform.OS === 'web') {
+      // Browser preview: the site signs in, then redirects back with a token.
+      redirectToWebAuth(mode);
+      return;
+    }
+    setWebMode(mode);
+    setWebVisible(true);
+  };
+
+  const handleHandoff = async (token: string) => {
+    setWebVisible(false);
+    setBusy(true);
+    setError(null);
+    const result = await signInWithToken(token);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? 'Sign in failed.');
+      return;
+    }
+    goHome(result.role, result.verificationRequired);
+  };
 
   return (
-    <Screen scroll padded={false} keyboardAware edges={['top', 'left', 'right']}>
-      <LinearGradient
-        colors={['#0A1628', '#0E3D6B', '#0E63B0']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.hero}
-      >
-        <BrandWordmark size={40} onDark showTagline />
-        <Text style={styles.headline}>Book trusted local services in seconds.</Text>
-        <View style={styles.highlightList}>
-          {highlights.map((item) => (
-            <View key={item.label} style={styles.highlight}>
-              <View style={styles.highlightIcon}>
-                <Feather name={item.icon} size={13} color="#7DD3FC" />
-              </View>
-              <Text style={styles.highlightLabel}>{item.label}</Text>
-            </View>
-          ))}
-        </View>
-      </LinearGradient>
-
-      <View style={styles.body}>
-        <Card style={styles.formCard}>
-          <SectionHeader title="Sign in" subtitle="Use your ReserveMe account credentials" />
-
-          <Field
-            label="Email address"
-            icon="mail"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoComplete="email"
-            textContentType="emailAddress"
-          />
-
-          <Field
-            label="Password"
-            icon="lock"
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            secureTextEntry={!reveal}
-            autoCapitalize="none"
-            textContentType="password"
-            trailing={
-              <Pressable onPress={() => setReveal((v) => !v)} accessibilityLabel="Toggle password">
-                <Feather name={reveal ? 'eye-off' : 'eye'} size={16} color={colors.faint} />
-              </Pressable>
-            }
-          />
+    <Screen edges={['top', 'bottom', 'left', 'right']} keyboardAware contentStyle={styles.page}>
+      <View style={styles.card}>
+        <View style={styles.card}>
+          <View style={styles.titleRow}>
+            <BrandLogo size={32} />
+            <Text style={styles.title}>Sign In</Text>
+          </View>
+          <Text style={styles.subtitle}>
+            Access your ReserveMe bookings, professional studio cockpit, or admin console.
+          </Text>
 
           {error ? (
             <View style={styles.errorBox}>
@@ -111,106 +104,194 @@ export default function SignInScreen() {
             </View>
           ) : null}
 
-          {connectionIssue ? (
-            <View style={styles.warnBox}>
-              <Feather name="wifi-off" size={14} color={colors.warning} />
-              <Text style={styles.warnText}>{connectionIssue}</Text>
-            </View>
-          ) : null}
-
-          <Button label="Sign in" icon="arrow-right" onPress={() => void submit()} loading={busy} />
-
-          <Pressable onPress={() => router.push('/connection')} style={styles.linkRow}>
-            <Feather name="sliders" size={13} color={colors.blue} />
-            <Text style={styles.linkText}>API connection settings</Text>
-          </Pressable>
-        </Card>
-
-        <Card style={styles.demoCard}>
-          <Text style={styles.demoTitle}>Demo accounts</Text>
-          <Text style={styles.demoHint}>Password for every demo account: {DEMO_PASSWORD_HINT}</Text>
-          <View style={styles.demoRow}>
-            {DEMO_ACCOUNTS.map((account) => (
-              <Pressable
-                key={account.email}
-                style={styles.demoChip}
-                onPress={() => {
-                  setEmail(account.email);
-                  setPassword(DEMO_PASSWORD_HINT);
-                  setError(null);
-                }}
-              >
-                <Text style={styles.demoChipRole}>{account.role}</Text>
-                <Text style={styles.demoChipEmail}>{account.email}</Text>
-              </Pressable>
-            ))}
+          <View style={styles.field}>
+            <Text style={styles.label}>Email Address</Text>
+            <TextInput
+              value={email}
+              onChangeText={setEmail}
+              placeholder="you@example.com"
+              placeholderTextColor={colors.faint}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoComplete="email"
+              textContentType="emailAddress"
+              style={styles.input}
+              accessibilityLabel="Email Address"
+            />
           </View>
-        </Card>
+
+          <View style={styles.field}>
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Password</Text>
+              <Pressable
+                onPress={() => openWebAuth('forgot-password')}
+                accessibilityRole="link"
+                accessibilityLabel="Forgot password?"
+                hitSlop={8}
+              >
+                <Text style={styles.link}>Forgot password?</Text>
+              </Pressable>
+            </View>
+            <View style={styles.passwordRow}>
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="••••••••"
+                placeholderTextColor={colors.faint}
+                secureTextEntry={!reveal}
+                autoCapitalize="none"
+                autoComplete="password"
+                textContentType="password"
+                onSubmitEditing={() => void submitPassword()}
+                returnKeyType="go"
+                style={[styles.input, styles.passwordInput]}
+                accessibilityLabel="Password"
+              />
+              <Pressable
+                onPress={() => setReveal((value) => !value)}
+                accessibilityLabel={reveal ? 'Hide password' : 'Show password'}
+                style={styles.eyeButton}
+              >
+                <Feather name={reveal ? 'eye-off' : 'eye'} size={17} color={colors.faint} />
+              </Pressable>
+            </View>
+          </View>
+
+          <Button
+            label={busy ? 'Signing in…' : 'Sign In with Password'}
+            variant="blue"
+            loading={busy}
+            onPress={() => void submitPassword()}
+          />
+
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerLabel}>OR</Text>
+            <View style={styles.dividerLine} />
+          </View>
+
+          <Pressable
+            onPress={() => openWebAuth('sign-in')}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="Continue with Google"
+            style={({ pressed }) => [styles.googleButton, pressed && styles.googlePressed]}
+          >
+            <GoogleGlyph size={18} />
+            <Text style={styles.googleLabel}>Continue with Google</Text>
+          </Pressable>
+
+          <Text style={styles.footer}>
+            New to ReserveMe?{' '}
+            <Text
+              style={styles.footerLink}
+              onPress={() => openWebAuth('sign-up')}
+              accessibilityRole="link"
+            >
+              Create a Customer account
+            </Text>
+          </Text>
+        </View>
+
+        <Pressable
+          onPress={() => router.push('/connection')}
+          accessibilityRole="link"
+          style={styles.connectionLink}
+        >
+          <Feather name="sliders" size={12} color={colors.faint} />
+          <Text style={styles.connectionLabel}>Connection settings</Text>
+        </Pressable>
       </View>
+
+      <WebAuthSheet
+        visible={webVisible}
+        mode={webMode}
+        onClose={() => setWebVisible(false)}
+        onAuthenticated={(token) => void handleHandoff(token)}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xxl,
-    paddingBottom: spacing.xxl,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    gap: spacing.lg,
+  page: { flex: 1, justifyContent: 'center', gap: spacing.lg, paddingVertical: spacing.xl },
+  card: {
+    gap: spacing.md,
+    padding: spacing.xl,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    ...shadow.card,
   },
-  headline: { ...typography.display, fontSize: 26, color: '#FFFFFF', lineHeight: 32 },
-  highlightList: { gap: spacing.sm },
-  highlight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  highlightIcon: {
-    width: 24,
-    height: 24,
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  title: { ...typography.display, fontSize: 24, color: colors.navy },
+  subtitle: { ...typography.caption, color: colors.body, lineHeight: 19, marginTop: -spacing.xs },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: radius.sm,
-    backgroundColor: 'rgba(125,211,252,0.16)',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: colors.dangerSoft,
+  },
+  errorText: { ...typography.micro, color: colors.danger, flex: 1, lineHeight: 16 },
+  field: { gap: 6 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  label: { ...typography.micro, color: colors.body, fontWeight: '600', letterSpacing: 0.1 },
+  input: {
+    height: 44,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    ...typography.body,
+    color: colors.navy,
+  },
+  passwordRow: { justifyContent: 'center' },
+  passwordInput: { paddingRight: 44 },
+  eyeButton: {
+    position: 'absolute',
+    right: 0,
+    height: 44,
+    width: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  highlightLabel: { ...typography.caption, color: 'rgba(255,255,255,0.86)' },
-  body: { padding: spacing.lg, gap: spacing.md },
-  formCard: { gap: spacing.md },
-  errorBox: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-  },
-  errorText: { ...typography.caption, color: colors.danger, flex: 1, lineHeight: 18 },
-  warnBox: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.warningSoft,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  warnText: { ...typography.caption, color: colors.warning, flex: 1, lineHeight: 18 },
-  linkRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingTop: 2 },
-  linkText: { ...typography.micro, color: colors.blue },
-  demoCard: { gap: spacing.sm },
-  demoTitle: { ...typography.label, color: colors.navy },
-  demoHint: { ...typography.micro, color: colors.muted, fontWeight: '500' },
-  demoRow: { gap: spacing.sm },
-  demoChip: {
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
+  link: { ...typography.micro, color: colors.blue, fontWeight: '600' },
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginVertical: 2 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
+  dividerLabel: { ...typography.micro, color: colors.faint, letterSpacing: 0.8 },
+  googleButton: {
+    height: 46,
     borderRadius: radius.sm,
-    backgroundColor: colors.canvas,
     borderWidth: 1,
-    borderColor: colors.border,
-    gap: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
   },
-  demoChipRole: { ...typography.micro, color: colors.blue },
-  demoChipEmail: { ...typography.caption, color: colors.navy },
+  googlePressed: { backgroundColor: colors.canvas },
+  googleLabel: { ...typography.label, color: colors.navy, fontSize: 14 },
+  footer: {
+    ...typography.micro,
+    color: colors.muted,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    fontWeight: '500',
+  },
+  footerLink: { color: colors.blue, fontWeight: '700' },
+  connectionLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: spacing.sm,
+  },
+  connectionLabel: { ...typography.micro, color: colors.faint, fontWeight: '500' },
 });
