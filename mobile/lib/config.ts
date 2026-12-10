@@ -17,7 +17,52 @@ const fallbackOrigin = Platform.select({
   default: 'http://localhost:3000',
 }) as string;
 
-export const DEFAULT_API_ORIGIN = (envOrigin || fallbackOrigin).replace(/\/+$/, '');
+/**
+ * In a dev session the phone reaches Metro at some LAN address; the Next.js API
+ * runs on the same machine on port 3000. Reusing Metro's host keeps the app
+ * working when DHCP hands the computer a new IP (no `.env` edit, no restart).
+ */
+function devServerOrigin(): string | null {
+  if (!__DEV__) return null;
+  const hostUri =
+    Constants.expoConfig?.hostUri ??
+    (Constants.expoGoConfig as { debuggerHost?: string } | undefined)?.debuggerHost ??
+    '';
+  const host = hostUri.split('/')[0]?.split('?')[0] ?? '';
+  const hostname = host.includes(':') ? host.slice(0, host.lastIndexOf(':')) : host;
+  if (!hostname) return null;
+  return `http://${hostname}:3000`;
+}
+
+function hostOf(url: string): string {
+  return url.replace(/^https?:\/\//i, '').split('/')[0]?.split(':')[0]?.toLowerCase() ?? '';
+}
+
+/** 10.x, 172.16-31.x, 192.168.x — addresses DHCP reassigns. */
+function isPrivateHost(host: string): boolean {
+  if (/^10\./.test(host)) return true;
+  if (/^192\.168\./.test(host)) return true;
+  const octets = host.split('.').map(Number);
+  return (
+    octets.length === 4 &&
+    octets[0] === 172 &&
+    (octets[1] ?? 0) >= 16 &&
+    (octets[1] ?? 0) <= 31
+  );
+}
+
+function resolveDefaultOrigin(): string {
+  const metro = devServerOrigin();
+  if (!envOrigin) return metro ?? fallbackOrigin;
+  // A `.env` LAN address goes stale whenever DHCP moves the machine; the Metro
+  // host is by definition reachable from this device, so prefer it in dev.
+  if (metro && isPrivateHost(hostOf(envOrigin)) && hostOf(envOrigin) !== hostOf(metro)) {
+    return metro;
+  }
+  return envOrigin;
+}
+
+export const DEFAULT_API_ORIGIN = resolveDefaultOrigin().replace(/\/+$/, '');
 export const DEFAULT_API_KEY = process.env.EXPO_PUBLIC_MOBILE_API_KEY?.trim() ?? '';
 
 export const APP_NAME = 'ReserveMe';

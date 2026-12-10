@@ -227,10 +227,12 @@ Rules that keep the app consistent with the API:
 
 The app names the exact origin it tried. Check those three things in order:
 
-1. **Wrong origin.** On a physical device `localhost` points at the phone itself. Run
-   `npm run env:lan` to write the computer's current Wi-Fi IPv4 address into `.env`, or set
-   it live in the app under **API connection settings**. Wi-Fi addresses change with DHCP —
-   re-run the helper whenever you switch networks.
+1. **Wrong origin.** In a dev session the app derives the API origin from Metro's host
+   (the address your phone used to load the bundle, port 3000), so a new DHCP address is
+   picked up automatically. If you also set `EXPO_PUBLIC_API_ORIGIN` to a *different* private
+   LAN address it is treated as stale and overridden by Metro's host. Run `npm run env:lan`
+   to refresh `.env` anyway, or set it live in the app under **API connection settings**
+   (that override always wins).
 2. **Firewall.** Windows blocks inbound connections to Node by default. In an *elevated*
    PowerShell:
    ```powershell
