@@ -89,7 +89,9 @@ export async function createBookingForCustomer(
     typeof provider.platformFeeCents === 'number'
       ? provider.platformFeeCents
       : marketPricing.platformFeeCents;
-  const totals = computeBookingTotals(lineItems, platformFeeCents, marketPricing.taxPercent);
+  // The studio decides whether its invoices carry tax.
+  const taxPercent = provider.taxEnabled === false ? 0 : marketPricing.taxPercent;
+  const totals = computeBookingTotals(lineItems, platformFeeCents, taxPercent);
   const currency =
     provider.currency || marketPricing.currency || store.settings.defaultCurrency || 'USD';
 

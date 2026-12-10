@@ -110,7 +110,8 @@ export async function GET() {
       maxVideos: MAX_PROVIDER_VIDEOS,
       defaultCurrency: store.settings.defaultCurrency,
       pricingConfig: {
-        taxPercent: store.settings.taxPercent,
+        taxPercent: provider.taxEnabled === false ? 0 : store.settings.taxPercent,
+        taxEnabled: provider.taxEnabled !== false,
         defaultPlatformFeeCents: store.settings.defaultPlatformFeeCents,
         maxGalleryImagesPerPro: store.settings.maxGalleryImagesPerPro,
       },
@@ -181,6 +182,7 @@ export async function POST(request: Request) {
     averageWaitMinutes?: number;
     latitude?: number;
     longitude?: number;
+    taxEnabled?: boolean;
     paymentMethods?: string[];
     chargeIds?: string[];
     paymentReference?: string;
@@ -643,6 +645,9 @@ export async function POST(request: Request) {
     }
     if (Array.isArray(body.paymentMethods)) {
       provider.paymentMethods = body.paymentMethods;
+    }
+    if (typeof body.taxEnabled === 'boolean') {
+      provider.taxEnabled = body.taxEnabled;
     }
     bumpStoreVersion();
     void syncProfessionalToSupabase(provider);

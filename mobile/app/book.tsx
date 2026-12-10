@@ -334,7 +334,12 @@ export default function BookScreen() {
           <Card style={styles.card}>
             <SectionHeader title="Price summary" />
             <Row label={service?.name ?? 'Service'} value={formatMoney(totals.subtotal, provider.currency)} />
-            <Row label={`Tax (${data.pricing.taxPercent}%)`} value={formatMoney(totals.tax, provider.currency)} />
+            {data.pricing.taxPercent > 0 ? (
+              <Row
+                label={`Tax (${data.pricing.taxPercent}%)`}
+                value={formatMoney(totals.tax, provider.currency)}
+              />
+            ) : null}
             <Row label="Platform fee" value={formatMoney(totals.fee, provider.currency)} />
             <Divider />
             <Row label="Total" value={formatMoney(totals.total, provider.currency)} strong />

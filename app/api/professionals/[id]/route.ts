@@ -41,7 +41,8 @@ export async function GET(
       selectedServiceId: selectedService?.id ?? null,
       availableSlots,
       pricingConfig: {
-        taxPercent: marketPricing.taxPercent,
+        taxPercent: provider.taxEnabled === false ? 0 : marketPricing.taxPercent,
+        taxEnabled: provider.taxEnabled !== false,
         defaultPlatformFeeCents: marketPricing.platformFeeCents,
         defaultCurrency: provider.currency || marketPricing.currency,
       },

@@ -158,9 +158,13 @@ Provider discovery with the same filters as the website. All parameters optional
 | `category` | `Beauty & Grooming` | Exact match |
 | `country` / `state` / `district` / `landmark` | `Nepal` | From the admin Local Address registry |
 | `verified` | `true` | Verified providers only |
-| `bookable` | `true` | Excludes paused providers |
+| `bookable` | `true` | Deprecated — paused studios are always excluded now |
 | `sort` | `rating` \| `price` \| `wait` | Default `rating` |
 | `limit` | `20` | 1–100, default 50 |
+
+> The directory only ever returns studios that are **accepting bookings** and that an
+> administrator has not **hidden** (`set_provider_listed`). A hidden studio also returns
+> `404` from `GET /providers/{id}`.
 
 ```bash
 curl -H "x-api-key: mob_…" \
@@ -232,6 +236,9 @@ Query: `date` (`YYYY-MM-DD`, default tomorrow), `serviceId`.
 back to the street address) and the WhatsApp link is normalized to an international number
 using the served country's dial code. Open them with the system browser/maps — never build
 the URLs in the app.
+
+`pricing.taxPercent` is `0` when the studio switched tax off for its invoices, so hide the
+tax row in the checkout summary whenever it is `0`.
 
 Re-fetch this endpoint whenever the user changes `date` or `serviceId`; slot lists are
 computed against live bookings.

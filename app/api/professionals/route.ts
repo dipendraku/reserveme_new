@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getStore, haversineMiles } from '@/lib/store.server';
+import { getStore, haversineMiles, isProviderPubliclyVisible } from '@/lib/store.server';
 
 export async function GET(request: Request) {
   const startedAt = performance.now();
@@ -29,24 +29,26 @@ export async function GET(request: Request) {
     return new NextResponse(null, { status: 304, headers: { ETag: etag } });
   }
 
-  let items = store.professionals.map((pro) => {
-    const activeServices = pro.services.filter((s) => s.active);
+  // The public catalogue only lists studios that are accepting bookings and that
+  // an administrator has not hidden from the application.
+  let items = store.professionals    .filter(isProviderPubliclyVisible)
+    .map((pro) => {
+      const activeServices = pro.services.filter((s) => s.active);
       const distanceMiles = haversineMiles(userLat, userLng, pro.latitude, pro.longitude);
-    return {
-      ...pro,
-      services: activeServices,
-      distanceMiles,
-      distance:
-        distanceUnit === 'km'
-          ? Math.round(distanceMiles * 1.60934 * 10) / 10
-          : distanceMiles,
-    };
-  });
+      return {
+        ...pro,
+        services: activeServices,
+        distanceMiles,
+        distance:
+          distanceUnit === 'km'
+            ? Math.round(distanceMiles * 1.60934 * 10) / 10
+            : distanceMiles,
+      };
+    });
 
   if (onlyBookable) {
     items = items.filter((p) => p.bookingEnabled);
   }
-
   if (category && category !== 'all') {
     items = items.filter((p) => p.category.toLowerCase() === category.toLowerCase());
   }

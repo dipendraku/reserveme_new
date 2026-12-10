@@ -249,6 +249,7 @@ inputs on the provider cockpit keep the **provider** currency and say so in the 
 - Dates are `YYYY-MM-DD`, times `HH:mm`, timestamps ISO strings.
 - `ProfessionalProfile` embeds `services`, `weeklyHours`, gallery, geo (`latitude`/`longitude`), currency, `platformFeeCents`, `maxGalleryImages`, ratings, `bookingEnabled`.
 - `BookingRecord` embeds provider/customer snapshots, `lineItems`, subtotal/platformFee/tax/price (cents), queue (`queueOrder`, `queueMinutes`), payment fields.
+- `ProfessionalProfile` carries the admin visibility switch **`listed`** and the studio's own **`taxEnabled`** flag alongside the existing `verified` / `bookingEnabled` states. `listed` defaults to `true`; `isProviderPubliclyVisible()` (listed + accepting bookings) gates every public surface.
 - `PlatformSettings` holds categories, tax, lead hours, reminder toggles, WhatsApp config, default currency/fee, gallery cap, allowed payment methods, cascading `localAddresses`, application `smtp`, **`servedCountries`** (markets this instance serves), **`units`** (distance/time/currency display) and **`customerVerificationMode`** (`either` — one verified contact unlocks booking — or `both` — email *and* mobile must be verified; Admin → Settings → Customer Verification).
 - Others: `ReviewRecord`, `ClientCrmRecord`, `EmailLogRecord`, `WhatsappLogRecord`, `WalletTransaction`, `SavedPaymentMethod`, `LocalAddressEntry`, `BlogPost`, `ServedCountry`, `UnitSettings`, `AuditLogRecord`, `SubscriptionPlan`, `ProviderSubscription`, `AdminServiceSummary`.
 
@@ -268,7 +269,7 @@ Seeded with **India (default)** and **Nepal**. Algorithm:
 2. `POST /api/auth/session` `signup` rejects any `countryCode` that is not an enabled served country (`400 countryNotServed`).
 3. Provider country selection (Professional Cockpit profile and Admin → provider configuration) offers only enabled served countries; `update_profile` / `update_provider_config` reject anything else, and state/district/landmark must then exist in `settings.localAddresses` for that country.
 4. On signup, `resolveCountryPricing(countryCode)` sets `user.currency` from the country, and the user record stores `countryCode`.
-5. Booking totals use `resolveCountryPricing(provider.country || sessionUser.countryCode)`, so that market's tax % and flat platform fee apply before the global fallback.
+5. Booking totals use `resolveCountryPricing(provider.country || sessionUser.countryCode)`, so that market's tax % and flat platform fee apply before the global fallback. A studio can switch tax off for its own invoices (`provider.taxEnabled = false`) — `createBookingForCustomer()` then books with `taxCents: 0`, every pricing payload reports `taxPercent: 0`, and the booking/POS summaries drop the tax row.
 6. `/api/professionals/[id]` returns that market's `pricingConfig`.
 6. Admin adds a country in **Settings → Countries to Serve** (`add_served_country`); it immediately appears in the registration list, and its currency is appended to `supportedCurrencies`. `set_default_country` also updates `defaultCurrency`.
 
@@ -285,8 +286,8 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card, **“Get Direction”** (Google Maps directions deep link built from the profile's latitude/longitude, falling back to the address) and **“WhatsApp Chat”** (`wa.me/<intl number>` — the number is normalized with the served country's dial code, and a `+` prefix is trusted as-is). Both buttons hide themselves when the provider has no usable data, and they stay available when the admin disables the map. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
-| `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery, **Security & 2FA** (change password, enable/disable two-step) |
-| `/admin` | Client | Grouped sidebar — Dashboard (top) · Directory: Providers/Services/Categories · Booking & Payment: Bookings/Waitlist & Queue/Payments/**Commissions**/**Settlements** · Engagement: Notifications/Reviews/Marketing · Report & Views: Reports/Views · System: Subscriptions/Settings/Users & Roles/Audit Logs/Email & SMTP. Header/footer are hidden on `/admin`, `/dashboard` and `/customer`; a Logout button sits at the sidebar bottom. Providers tab has **Add Provider** (modal → `create_professional_login`) plus Plan/Account shortcuts. Shows a banner when `isAuthorizedAdmin` is false |
+| `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery (incl. the **Apply tax to invoices** switch), **Security & 2FA** (change password, enable/disable two-step) |
+| `/admin` | Client | Grouped sidebar — Dashboard (top) · Directory: Providers/Services/Categories · Booking & Payment: Bookings/Waitlist & Queue/Payments/**Commissions**/**Settlements** · Engagement: Notifications/Reviews/Marketing · Report & Views: Reports/Views · System: Subscriptions/Settings/Users & Roles/Audit Logs/Email & SMTP. Header/footer are hidden on `/admin`, `/dashboard` and `/customer`; a Logout button sits at the sidebar bottom. Providers tab has **Add Provider** (modal → `create_professional_login`) plus Plan/Account shortcuts, per-row **Verify**, **Pause/Enable**, **Hide/Show** (application-level visibility via `set_provider_listed`) and **Delete** (with confirmation → `delete_provider`); a *Hidden in app* chip and a *Hidden in app* filter make hidden studios easy to find. Shows a banner when `isAuthorizedAdmin` is false |
 | `/login`, `/signup`, `/forgot-password` | Client | Password login; customer signup; OTP-style reset flow |
 | `/about`, `/features`, `/pricing`, `/contact` | Mostly server; contact client | Marketing + contact form (`POST /api/contact`) |
 | `/industries`, `/industries/[slug]` | Server | Static industry metadata + featured pros; `generateStaticParams` |
@@ -309,8 +310,14 @@ All handlers return JSON. Mutation bodies are `{ action, ...fields }`. Error res
 ### `GET /api/professionals`
 Query: `q`, `category`, `country`, `state`, `district`, `landmark`, `sort` (`rating` default | `distance` | `price_asc` | `name`), `bookable=true`, `lat`, `lng`, `radius` (miles). Returns `{ professionals, categories, localAddresses, defaultCurrency, total, meta }` with `ETag` + 30 s shared cache; supports `If-None-Match` → 304. Only active services are returned.
 
+**The public catalogue only contains studios that are accepting bookings and that an admin has
+left visible** — `isProviderPubliclyVisible()` (`listing` + `bookingEnabled`) is applied here,
+on the home page, in `/api/mobile/v1/providers` and in the sitemap, so a paused or hidden
+profile never appears in search or on the map. Hidden profiles return a soft 404 on
+`/provider/[id]` and a real `404` from the mobile detail endpoint.
+
 ### `GET /api/professionals/[id]`
-Query: `date` (default tomorrow), `serviceId`. Returns `{ professional, reviews, date, selectedServiceId, availableSlots, pricingConfig }`. 15 s shared cache.
+Query: `date` (default tomorrow), `serviceId`. Returns `{ professional, reviews, date, selectedServiceId, availableSlots, pricingConfig }` where `pricingConfig = { taxPercent, taxEnabled, defaultPlatformFeeCents, defaultCurrency }`. `taxPercent` is `0` when the studio switched tax off, so every caller (booking page, mobile app) shows no tax line. 15 s shared cache.
 
 ### `/api/bookings`
 - `GET ?providerId=&customerId=` → `{ bookings }`, newest first, `no-store`.
@@ -464,7 +471,7 @@ Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, revie
 | `reply_review` | `reviewId`, `reply` |
 | `update_hours` | `weeklyHours: WeeklySlot[]` |
 | `add_gallery_image` / `remove_gallery_image` | `imageUrl` (enforces `maxGalleryImages`) |
-| `update_profile` | `businessName`, `tagline`, `descriptionText`, `category`, `phone`, `address`, `country`, `state`, `district`, `landmark`/`neighborhood`, `averageWaitMinutes`, `latitude`, `longitude`, `paymentMethods` |
+| `update_profile` | `businessName`, `tagline`, `descriptionText`, `category`, `phone`, `address`, `country`, `state`, `district`, `landmark`/`neighborhood`, `averageWaitMinutes`, `latitude`, `longitude`, `paymentMethods`, `taxEnabled` |
 
 ### `GET /api/dashboard/admin`
 Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, professionals, users, bookings, reviews, emailLogs, whatsappLogs, localAddresses, settings, smtpStatus, services, subscriptionPlans, providerSubscriptions, auditLogs, commissionConfigs, commissionCharges, commissionOverview, commissionPaymentMethods, meta }`.
@@ -474,7 +481,9 @@ Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, profession
 | Action | Fields |
 | --- | --- |
 | `verify_provider` | `providerId`, `verified?` |
-| `toggle_provider_booking` | `providerId` |
+| `toggle_provider_booking` | `providerId` (pauses/resumes bookings) |
+| `set_provider_listed` | `providerId`, `listed` — application-level visibility; `false` hides the profile from search, map, home page, sitemap and the mobile app without deleting it |
+| `delete_provider` | `providerId` — removes the profile + its commission config/charges, keeps past bookings for the ledger and suspends the linked studio login |
 | `update_provider_config` | `providerId`, `currency`, `platformFeeCents`, `paymentMethods`, `maxGalleryImages`, `averageWaitMinutes`, `country`, `state`, `district`, `landmark` |
 | `update_user` | `userId`, `name`, `email`, `phone`, `address`, `city`, `role`, `password`, `businessName`, `category`, `neighborhood` (promotes to pro profile + email on role change) |
 | `update_user_role` | `userId`, `role`, `businessName`, `category`, `neighborhood` |

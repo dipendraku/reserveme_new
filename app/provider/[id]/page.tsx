@@ -20,7 +20,7 @@ export async function generateMetadata({
   const store = getStore();
   const provider = store.professionals.find((p) => p.id === id);
 
-  if (!provider) {
+  if (!provider || provider.listed === false) {
     return {
       title: 'Specialist Not Found',
       description: 'Explore verified local specialists on ReserveMe.',
@@ -57,7 +57,7 @@ export default async function ProviderProfilePage({
   const store = getStore();
   const provider = store.professionals.find((p) => p.id === id) ?? null;
 
-  if (!provider) {
+  if (!provider || provider.listed === false) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20 text-center">
         <h1 className="font-display text-2xl font-semibold text-[#0A1628]">

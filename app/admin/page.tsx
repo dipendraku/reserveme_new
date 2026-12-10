@@ -15,6 +15,8 @@ import {
   CreditCard,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   Gem,
   Globe2,
   KeyRound,
@@ -264,7 +266,9 @@ export default function AdminDashboardPage() {
   // Providers / Bookings / Payments toolbars
   const [providerSearch, setProviderSearch] = useState('');
   const [providerVerifyFilter, setProviderVerifyFilter] = useState<'all' | 'verified' | 'unverified'>('all');
-  const [providerStatusFilter, setProviderStatusFilter] = useState<'all' | 'accepting' | 'paused'>('all');
+  const [providerStatusFilter, setProviderStatusFilter] = useState<
+    'all' | 'accepting' | 'paused' | 'hidden'
+  >('all');
   const [providerCategoryFilter, setProviderCategoryFilter] = useState('all');
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<'all' | BookingStatus>('all');
@@ -326,6 +330,7 @@ export default function AdminDashboardPage() {
       if (providerVerifyFilter === 'unverified' && pro.verified) return false;
       if (providerStatusFilter === 'accepting' && !pro.bookingEnabled) return false;
       if (providerStatusFilter === 'paused' && pro.bookingEnabled) return false;
+      if (providerStatusFilter === 'hidden' && pro.listed !== false) return false;
       if (providerCategoryFilter !== 'all' && pro.category !== providerCategoryFilter) return false;
       if (q) {
         const haystack = [pro.name, pro.businessName, pro.phone, pro.email, pro.category]
@@ -1318,12 +1323,17 @@ export default function AdminDashboardPage() {
                   </select>
                   <select
                     value={providerStatusFilter}
-                    onChange={(e) => setProviderStatusFilter(e.target.value as 'all' | 'accepting' | 'paused')}
+                    onChange={(e) =>
+                      setProviderStatusFilter(
+                        e.target.value as 'all' | 'accepting' | 'paused' | 'hidden'
+                      )
+                    }
                     className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600"
                   >
                     <option value="all">All availability</option>
                     <option value="accepting">Accepting</option>
                     <option value="paused">Paused</option>
+                    <option value="hidden">Hidden in app</option>
                   </select>
                   <select
                     value={providerCategoryFilter}
@@ -1408,6 +1418,12 @@ export default function AdminDashboardPage() {
                               {pro.bookingEnabled ? 'Accepting' : 'Paused'}
                             </span>
                           </span>
+                          {pro.listed === false && (
+                            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                              <EyeOff className="size-3" />
+                              Hidden in app
+                            </p>
+                          )}
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="inline-flex flex-wrap justify-end gap-1.5">
@@ -1474,6 +1490,53 @@ export default function AdminDashboardPage() {
                               className="rounded-md bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0E63B0]"
                             >
                               {pro.bookingEnabled ? 'Pause' : 'Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void runAdminMutation(
+                                  {
+                                    action: 'set_provider_listed',
+                                    providerId: pro.id,
+                                    listed: pro.listed === false,
+                                  },
+                                  pro.listed === false
+                                    ? 'Provider is visible in the app again.'
+                                    : 'Provider hidden from the app.'
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold ${
+                                pro.listed === false
+                                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  : 'border-slate-200 text-[#0A1628] hover:bg-slate-100'
+                              }`}
+                            >
+                              {pro.listed === false ? (
+                                <Eye className="size-3" />
+                              ) : (
+                                <EyeOff className="size-3" />
+                              )}
+                              <span>{pro.listed === false ? 'Show' : 'Hide'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  !window.confirm(
+                                    `Delete the profile for ${pro.businessName}? This removes it from the app, keeps past bookings in the ledger, and suspends the studio login.`
+                                  )
+                                ) {
+                                  return;
+                                }
+                                void runAdminMutation(
+                                  { action: 'delete_provider', providerId: pro.id },
+                                  'Provider profile deleted.'
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              <Trash2 className="size-3" />
+                              <span>Delete</span>
                             </button>
                           </div>
                         </td>

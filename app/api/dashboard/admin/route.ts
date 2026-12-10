@@ -10,6 +10,7 @@ import {
   appendAuditLog,
   buildSevenDaySeries,
   bumpStoreVersion,
+  deleteProfessionalProfile,
   ensureAllMonthlyCommissionCharges,
   ensureProfessionalProfileForUser,
   getCommissionConfig,
@@ -183,6 +184,8 @@ export async function POST(request: Request) {
     action?:
       | 'verify_provider'
       | 'toggle_provider_booking'
+      | 'set_provider_listed'
+      | 'delete_provider'
       | 'update_provider_config'
       | 'update_user_role'
       | 'update_user'
@@ -216,6 +219,7 @@ export async function POST(request: Request) {
       | 'send_commission_reminders';
     providerId?: string;
     verified?: boolean;
+    listed?: boolean;
     userId?: string;
     role?: UserRole;
     name?: string;
@@ -351,6 +355,46 @@ export async function POST(request: Request) {
         : `Paused bookings for ${pro.businessName}`
     );
     return NextResponse.json({ professional: pro });
+  }
+
+  if (body.action === 'set_provider_listed' && body.providerId) {
+    const pro = store.professionals.find((p) => p.id === body.providerId);
+    if (!pro) return NextResponse.json({ error: 'Professional not found.' }, { status: 404 });
+    pro.listed = body.listed !== false;
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(pro);
+    audit(
+      actor,
+      request,
+      'set_provider_listed',
+      'provider',
+      pro.id,
+      `${pro.listed ? 'Showed' : 'Hid'} ${pro.businessName} in the application`
+    );
+    return NextResponse.json({
+      professional: pro,
+      message: pro.listed
+        ? `${pro.businessName} is visible in the app again.`
+        : `${pro.businessName} is hidden from the directory, search and mobile app.`,
+    });
+  }
+
+  if (body.action === 'delete_provider' && body.providerId) {
+    const removed = deleteProfessionalProfile(body.providerId);
+    if (!removed.ok) {
+      return NextResponse.json({ error: removed.error ?? 'Professional not found.' }, { status: 404 });
+    }
+    audit(
+      actor,
+      request,
+      'delete_provider',
+      'provider',
+      body.providerId,
+      `Deleted provider profile ${removed.businessName ?? body.providerId}`
+    );
+    return NextResponse.json({
+      message: `${removed.businessName ?? 'Provider'} deleted. Existing bookings stay in the ledger.`,
+    });
   }
 
   if (body.action === 'update_provider_config' && body.providerId) {

@@ -162,6 +162,7 @@ export default function ProfessionalDashboardPage() {
   const [bizWaitMins, setBizWaitMins] = useState('15');
   const [bizLat, setBizLat] = useState('');
   const [bizLng, setBizLng] = useState('');
+  const [bizTaxEnabled, setBizTaxEnabled] = useState(true);
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
   const [bizDescription, setBizDescription] = useState('');
@@ -186,6 +187,7 @@ export default function ProfessionalDashboardPage() {
     setBizWaitMins(String(data.provider.averageWaitMinutes ?? 15));
     setBizLat(String(data.provider.latitude));
     setBizLng(String(data.provider.longitude));
+    setBizTaxEnabled(data.provider.taxEnabled !== false);
     if (data.provider.paymentMethods?.length > 0) {
       setCheckoutMethod((prev) =>
         data.provider.paymentMethods.includes(prev) ? prev : data.provider.paymentMethods[0]
@@ -1082,15 +1084,24 @@ export default function ProfessionalDashboardPage() {
                           )}
                         </span>
                       </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Tax ({payload.pricingConfig.taxPercent}%)</span>
-                        <span className="font-mono tabular-nums">
-                          {formatMoney(
-                            selectedDeliverable.taxCents ?? 0,
-                            selectedDeliverable.currency || currency
-                          )}
-                        </span>
-                      </div>
+                      {(payload.provider.taxEnabled !== false ||
+                        (selectedDeliverable.taxCents ?? 0) > 0) && (
+                        <div className="flex justify-between text-slate-600">
+                          <span>
+                            Tax (
+                            {payload.provider.taxEnabled === false
+                              ? 0
+                              : payload.pricingConfig.taxPercent}
+                            %)
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {formatMoney(
+                              selectedDeliverable.taxCents ?? 0,
+                              selectedDeliverable.currency || currency
+                            )}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-semibold text-[#0A1628]">
                         <span>Total Due</span>
                         <span className="font-mono tabular-nums">
@@ -1850,6 +1861,7 @@ export default function ProfessionalDashboardPage() {
                       averageWaitMinutes: Number(bizWaitMins || 15),
                       latitude: Number(bizLat),
                       longitude: Number(bizLng),
+                      taxEnabled: bizTaxEnabled,
                     },
                     'Business profile & live GPS map pin updated.'
                   );
@@ -2121,6 +2133,27 @@ export default function ProfessionalDashboardPage() {
                     </div>
                   </div>
                 </div>
+
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <input
+                    type="checkbox"
+                    checked={bizTaxEnabled}
+                    onChange={(e) => setBizTaxEnabled(e.target.checked)}
+                    className="mt-0.5 size-4"
+                  />
+                  <span className="text-xs">
+                    <strong className="block font-semibold text-[#0A1628]">
+                      Apply tax to invoices
+                    </strong>
+                    <span className="mt-0.5 block text-slate-500">
+                      {bizTaxEnabled
+                        ? `Customers pay ${
+                            payload?.pricingConfig.taxPercent ?? 0
+                          }% tax on every booking and POS bill.`
+                        : 'Tax is switched off: invoices show the service subtotal and platform charge only.'}
+                    </span>
+                  </span>
+                </label>
 
                 <button
                   type="submit"

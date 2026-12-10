@@ -99,8 +99,10 @@ const OUTCOMES = [
 
 export function HomeShowcase({
   initialProfessionals,
+  defaultCurrency = 'USD',
 }: {
   initialProfessionals: ProfessionalProfile[];
+  defaultCurrency?: string;
 }) {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
@@ -354,7 +356,9 @@ export function HomeShowcase({
 
                 <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
                   <div className="text-xs text-slate-500">
-                    <span className="block">From {formatMoney(pro.startingPriceCents)}</span>
+                    <span className="block">
+                      From {formatMoney(pro.startingPriceCents, pro.currency || defaultCurrency)}
+                    </span>
                     <span className="mt-0.5 inline-flex items-center gap-1 font-medium text-[#0A1628]">
                       <Clock className="size-3 text-[#0E63B0]" />
                       {pro.nextAvailableLabel}

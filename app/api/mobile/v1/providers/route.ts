@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { authorizeMobileRequest } from '@/lib/mobile-auth.server';
-import { getStore } from '@/lib/store.server';
+import { getStore, isProviderPubliclyVisible } from '@/lib/store.server';
 import type { ProfessionalProfile } from '@/lib/types';
 
 function matches(provider: ProfessionalProfile, value: string | null, key: keyof ProfessionalProfile) {
@@ -25,12 +25,12 @@ export async function GET(request: Request) {
   const district = searchParams.get('district');
   const landmark = searchParams.get('landmark');
   const sort = searchParams.get('sort') ?? 'rating';
-  const bookableOnly = searchParams.get('bookable') === 'true';
   const verifiedOnly = searchParams.get('verified') === 'true';
   const limit = Math.min(100, Math.max(1, Number(searchParams.get('limit') ?? 50)));
 
   let items = store.professionals.filter((provider) => {
-    if (bookableOnly && !provider.bookingEnabled) return false;
+    // Hidden studios and studios with paused bookings never reach the app.
+    if (!isProviderPubliclyVisible(provider)) return false;
     if (verifiedOnly && !provider.verified) return false;
     if (!matches(provider, category, 'category')) return false;
     if (!matches(provider, country, 'country')) return false;

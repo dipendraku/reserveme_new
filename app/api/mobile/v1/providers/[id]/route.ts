@@ -14,7 +14,7 @@ export async function GET(
   const { id } = await params;
   const store = getStore();
   const provider = store.professionals.find((candidate) => candidate.id === id);
-  if (!provider) {
+  if (!provider || provider.listed === false) {
     return NextResponse.json({ error: 'Provider not found.' }, { status: 404 });
   }
 
@@ -65,7 +65,8 @@ export async function GET(
       pricing: {
         currency:
           provider.currency || marketPricing.currency || store.settings.defaultCurrency,
-        taxPercent: marketPricing.taxPercent,
+        // The provider can switch tax off for their invoices.
+        taxPercent: provider.taxEnabled === false ? 0 : marketPricing.taxPercent,
         platformFeeCents:
           typeof provider.platformFeeCents === 'number'
             ? provider.platformFeeCents

@@ -480,12 +480,14 @@ function BookContent() {
                       {formatMoney(billingPreview.platformFeeCents, studioCurrency)}
                     </span>
                   </div>
-                  <div className="flex justify-between text-slate-600">
-                    <span>Tax ({taxPercent}%)</span>
-                    <span className="font-mono tabular-nums">
-                      {formatMoney(billingPreview.taxCents, studioCurrency)}
-                    </span>
-                  </div>
+                  {taxPercent > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Tax ({taxPercent}%)</span>
+                      <span className="font-mono tabular-nums">
+                        {formatMoney(billingPreview.taxCents, studioCurrency)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-slate-100 pt-2 text-sm font-semibold text-[#0A1628]">
                     <span>Total Due ({studioCurrency})</span>
                     <span className="font-mono text-[#0E63B0] tabular-nums">

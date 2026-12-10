@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "ReserveMe",
-    "slug": "reserveme",
+    "slug": "ai-studio-applet",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "reserveme",
@@ -43,14 +43,20 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "org.reserveme.app"
+      "bundleIdentifier": "org.reserveme.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "org.reserveme.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A1628"
-      }
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -60,6 +66,7 @@
       "eas": {
         "projectId": "9874f3a1-8d5f-4cb0-b375-1689b6a2e39a"
       }
-    }
+    },
+    "owner": "dipendrakus-team"
   }
 }

@@ -1692,6 +1692,8 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
       ...p,
       currency: p.currency ?? 'USD',
       platformFeeCents: p.platformFeeCents ?? 500,
+      listed: p.listed !== false,
+      taxEnabled: p.taxEnabled !== false,
       maxGalleryImages: p.maxGalleryImages ?? 6,
       galleryImages: p.galleryImages ?? [p.coverUrl],
       videos: Array.isArray(p.videos) ? p.videos.filter(Boolean) : [],
@@ -1868,6 +1870,47 @@ export function recomputeProviderRatings(providerId: string): void {
     : 5.0;
   const activePrices = pro.services.filter((s) => s.active).map((s) => s.priceCents);
   pro.startingPriceCents = activePrices.length ? Math.min(...activePrices) : 0;
+}
+
+/**
+ * Providers a visitor is allowed to see: the admin must have left the profile
+ * listed, and the provider must be accepting bookings.
+ */
+export function isProviderPubliclyVisible(provider: {
+  listed?: boolean;
+  bookingEnabled: boolean;
+}): boolean {
+  return provider.listed !== false && provider.bookingEnabled;
+}
+
+/** Permanently removes a provider profile plus its commission configuration. */
+export function deleteProfessionalProfile(providerId: string): {
+  ok: boolean;
+  error?: string;
+  businessName?: string;
+  userId?: string | null;
+} {
+  const store = getStore();
+  const index = store.professionals.findIndex((p) => p.id === providerId);
+  if (index < 0) return { ok: false, error: 'Professional not found.' };
+
+  const [removed] = store.professionals.splice(index, 1);
+  store.commissionConfigs = store.commissionConfigs.filter((c) => c.providerId !== providerId);
+  store.commissionCharges = store.commissionCharges.filter((c) => c.providerId !== providerId);
+
+  // Keep bookings and reviews for the audit trail, but stop the studio account
+  // from signing in and reopening a deleted profile.
+  const linkedUser = store.users.find((u) => u.id === removed.userId) ?? null;
+  if (linkedUser && linkedUser.role === 'professional') {
+    linkedUser.suspended = true;
+  }
+
+  bumpStoreVersion();
+  return {
+    ok: true,
+    businessName: removed.businessName,
+    userId: linkedUser?.id ?? null,
+  };
 }
 
 export function getDefaultUserForRole(role: UserRole): UserAccount {
@@ -2401,6 +2444,8 @@ export function ensureProfessionalProfileForUser(
     longitude: -122.415 + (Math.random() - 0.5) * 0.025,
     verified: overrides?.verified ?? true,
     bookingEnabled: true,
+    listed: true,
+    taxEnabled: true,
     establishedYear: 2026,
     staffCount: 1,
     averageRating: 5.0,

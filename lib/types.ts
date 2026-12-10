@@ -139,6 +139,13 @@ export interface ProfessionalProfile {
   longitude: number;
   verified: boolean;
   bookingEnabled: boolean;
+  /**
+   * Admin visibility switch for the whole application (search, map, home page,
+   * mobile app). `false` hides the profile without deleting it.
+   */
+  listed?: boolean;
+  /** Provider decides whether invoices include tax. Defaults to `true`. */
+  taxEnabled?: boolean;
   establishedYear: number;
   staffCount: number;
   averageRating: number;
