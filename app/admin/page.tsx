@@ -1041,11 +1041,22 @@ export default function AdminDashboardPage() {
     return bookingsByCategory.filter((entry) => entry.category.toLowerCase().includes(q));
   }, [bookingsByCategory, viewsSearch]);
 
-  // Cascading local address options for Professional modal
+  // Cascading local address options for Professional modal. Country options come
+  // from the admin's served markets; local addresses supply the lower levels.
   const addrEntries = useMemo(() => payload?.localAddresses ?? [], [payload]);
+  const servedCountryNames = useMemo(
+    () =>
+      (payload?.settings.servedCountries ?? [])
+        .filter((country) => country.enabled)
+        .map((country) => country.name),
+    [payload]
+  );
   const proCountries = useMemo(
-    () => Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
-    [addrEntries]
+    () =>
+      servedCountryNames.length > 0
+        ? [...servedCountryNames].sort()
+        : Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
+    [servedCountryNames, addrEntries]
   );
   const proStates = useMemo(
     () =>
@@ -5727,6 +5738,10 @@ export default function AdminDashboardPage() {
             <div className="border-t border-slate-100 pt-3">
               <p className="text-xs font-semibold text-slate-600 mb-2">
                 Assign Cascading Local Address (Country → State → District → Landmark)
+              </p>
+              <p className="mb-2 text-[11px] text-slate-500">
+                Countries follow Settings → Countries to Serve; states, districts and landmarks follow
+                Settings → Local Addresses.
               </p>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <select

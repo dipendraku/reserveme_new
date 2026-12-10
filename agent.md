@@ -264,11 +264,12 @@ inputs on the provider cockpit keep the **provider** currency and say so in the 
 
 Seeded with **India (default)** and **Nepal**. Algorithm:
 
-1. `GET /api/countries` returns only `enabled` countries (default first) — it drives the registration dropdown.
+1. `GET /api/countries` returns only `enabled` countries (default first) — it drives the registration dropdown, which is server-rendered from the same list on `/signup`.
 2. `POST /api/auth/session` `signup` rejects any `countryCode` that is not an enabled served country (`400 countryNotServed`).
-3. On signup, `resolveCountryPricing(countryCode)` sets `user.currency` from the country, and the user record stores `countryCode`.
-4. Booking totals use `resolveCountryPricing(provider.country || sessionUser.countryCode)`, so that market's tax % and flat platform fee apply before the global fallback.
-5. `/api/professionals/[id]` returns that market's `pricingConfig`.
+3. Provider country selection (Professional Cockpit profile and Admin → provider configuration) offers only enabled served countries; `update_profile` / `update_provider_config` reject anything else, and state/district/landmark must then exist in `settings.localAddresses` for that country.
+4. On signup, `resolveCountryPricing(countryCode)` sets `user.currency` from the country, and the user record stores `countryCode`.
+5. Booking totals use `resolveCountryPricing(provider.country || sessionUser.countryCode)`, so that market's tax % and flat platform fee apply before the global fallback.
+6. `/api/professionals/[id]` returns that market's `pricingConfig`.
 6. Admin adds a country in **Settings → Countries to Serve** (`add_served_country`); it immediately appears in the registration list, and its currency is appended to `supportedCurrencies`. `set_default_country` also updates `defaultCurrency`.
 
 Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServedCountry` (matches ISO code **or** country name), `isCountryServed`, `getDefaultServedCountry`, `resolveCountryPricing`.
@@ -358,9 +359,7 @@ Professionals edit their public profile in the cockpit (Profile, GPS & Gallery):
 - **Video showcase** — up to three videos (`MAX_PROVIDER_VIDEOS`), added with `add_video` /
   `remove_video`. The public "Service Video Showcase" section renders only when at least one video
   exists.
-- **Address** — the Country → State → District → Landmark dropdowns are built from
-  `settings.localAddresses` (Admin → Settings → Local Addresses). The API rejects any value that is not
-  in that registry.
+- **Address** — the Country dropdown follows the administrator's enabled **Settings → Countries to Serve** list, while State → District → Landmark come from `settings.localAddresses` (Admin → Settings → Local Addresses) filtered by that country. The API rejects a country that is not served and any lower level that is not in the registry; changing the country clears address levels that do not belong to it.
 
 `POST /api/uploads` accepts images (JPEG/PNG/WebP/GIF ≤ 5 MB) and videos (MP4/WebM/MOV ≤ 50 MB) for
 signed-in professionals and admins; files are streamed back by `GET /api/media/[file]`, which only
@@ -447,7 +446,7 @@ Returns `{ user, walletBalanceCents, savedPaymentMethods, walletTransactions, me
 | `topup_wallet` | `amountCents` (≥100), `paymentMethodLabel` |
 
 ### `GET /api/dashboard/professional`
-Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, reviews, categories, localAddresses, pricingConfig, commission, meta }` where `commission = { config, charges, totals, paymentMethods }`. Appointments put active queue items first, ordered by `queueOrder`.
+Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, reviews, categories, localAddresses, servedCountries, pricingConfig, commission, meta }` where `commission = { config, charges, totals, paymentMethods }`. `servedCountries` is the enabled admin market list and drives the profile country dropdown. Appointments put active queue items first, ordered by `queueOrder`.
 
 **Professional POST actions**
 

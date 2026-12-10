@@ -15,6 +15,7 @@ import {
   getCommissionConfig,
   getCommissionOverview,
   getStore,
+  isCountryServed,
   recomputeProviderRatings,
   resolveSessionUser,
   setUserPassword,
@@ -369,11 +370,62 @@ export async function POST(request: Request) {
     if (typeof body.averageWaitMinutes === 'number' && Number.isFinite(body.averageWaitMinutes)) {
       pro.averageWaitMinutes = Math.max(1, Math.round(body.averageWaitMinutes));
     }
-    if (body.country?.trim()) pro.country = body.country.trim();
-    if (body.state?.trim()) pro.state = body.state.trim();
-    if (body.district?.trim()) {
-      pro.district = body.district.trim();
-      pro.city = body.district.trim();
+    // Location: country follows the served markets; the lower levels follow the
+    // Local Address registry for that country.
+    const addressRegistry = store.settings.localAddresses ?? [];
+    const nextCountry = (body.country ?? '').trim();
+    const nextState = (body.state ?? '').trim();
+    const nextDistrict = (body.district ?? '').trim();
+    if (nextCountry && nextCountry !== pro.country) {
+      if (!isCountryServed(nextCountry)) {
+        return NextResponse.json(
+          { error: 'Choose a country the administrator currently serves.' },
+          { status: 400 }
+        );
+      }
+      pro.country = nextCountry;
+      // Drop address levels that do not exist in the new country's registry.
+      if (
+        !addressRegistry.some(
+          (entry) => entry.country === pro.country && entry.state === pro.state
+        )
+      ) {
+        pro.state = '';
+        pro.district = '';
+        pro.landmark = '';
+        pro.neighborhood = '';
+        pro.city = '';
+      }
+    }
+    if (nextState && nextState !== pro.state) {
+      if (
+        !addressRegistry.some(
+          (entry) => entry.country === pro.country && entry.state === nextState
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'Choose a state from the Local Address registry for the selected country.' },
+          { status: 400 }
+        );
+      }
+      pro.state = nextState;
+    }
+    if (nextDistrict && nextDistrict !== pro.district) {
+      if (
+        !addressRegistry.some(
+          (entry) =>
+            entry.country === pro.country &&
+            entry.state === pro.state &&
+            entry.district === nextDistrict
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'Choose a district that belongs to the selected state.' },
+          { status: 400 }
+        );
+      }
+      pro.district = nextDistrict;
+      pro.city = nextDistrict;
     }
     if (body.landmark?.trim()) {
       pro.landmark = body.landmark.trim();

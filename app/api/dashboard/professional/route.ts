@@ -14,7 +14,9 @@ import {
   getCommissionTotals,
   getProviderCommissionCharges,
   getProviderCrmClients,
+  getServedCountries,
   getStore,
+  isCountryServed,
   recordReservationCommission,
   recomputeProviderRatings,
   requestCommissionPayment,
@@ -103,6 +105,7 @@ export async function GET() {
       reviews,
       categories: store.settings.categories,
       localAddresses: store.settings.localAddresses,
+      servedCountries: getServedCountries(),
       mapEnabled: store.settings.mapEnabled !== false,
       maxVideos: MAX_PROVIDER_VIDEOS,
       defaultCurrency: store.settings.defaultCurrency,
@@ -573,24 +576,33 @@ export async function POST(request: Request) {
     if (body.category?.trim()) provider.category = body.category.trim();
     if (body.phone?.trim()) provider.phone = body.phone.trim();
     if (body.address?.trim()) provider.address = body.address.trim();
-    // Address levels must come from the administrator's Local Address registry.
+    // Country follows the admin's served markets; state/district/landmark must be
+    // in the Local Address registry for that country.
     const registry = store.settings.localAddresses ?? [];
     const country = (body.country ?? '').trim();
     const state = (body.state ?? '').trim();
     const district = (body.district ?? '').trim();
     if (country && country !== provider.country) {
-      if (!registry.some((entry) => entry.country === country)) {
+      if (!isCountryServed(country)) {
         return NextResponse.json(
-          { error: 'Choose a country from the administrator’s Local Address list.' },
+          { error: 'Choose a country the administrator currently serves.' },
           { status: 400 }
         );
       }
       provider.country = country;
+      // Drop address levels that do not exist in the new country's registry.
+      if (!registry.some((entry) => entry.country === provider.country && entry.state === provider.state)) {
+        provider.state = '';
+        provider.district = '';
+        provider.landmark = '';
+        provider.neighborhood = '';
+        provider.city = '';
+      }
     }
     if (state && state !== provider.state) {
-      if (!registry.some((entry) => entry.country === country && entry.state === state)) {
+      if (!registry.some((entry) => entry.country === provider.country && entry.state === state)) {
         return NextResponse.json(
-          { error: 'Choose a state that belongs to the selected country.' },
+          { error: 'Choose a state from the administrator’s Local Address list for the selected country.' },
           { status: 400 }
         );
       }
@@ -599,7 +611,10 @@ export async function POST(request: Request) {
     if (district && district !== provider.district) {
       if (
         !registry.some(
-          (entry) => entry.country === country && entry.state === state && entry.district === district
+          (entry) =>
+            entry.country === provider.country &&
+            entry.state === provider.state &&
+            entry.district === district
         )
       ) {
         return NextResponse.json(

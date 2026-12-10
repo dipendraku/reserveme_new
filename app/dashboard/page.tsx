@@ -44,6 +44,7 @@ import type {
   ProfessionalProfile,
   ProviderCommissionConfig,
   ReviewRecord,
+  ServedCountry,
   ServiceItem,
   UserAccount,
   WeeklySlot,
@@ -67,6 +68,7 @@ interface ProfessionalPayload {
   reviews: ReviewRecord[];
   categories: string[];
   localAddresses: LocalAddressEntry[];
+  servedCountries: ServedCountry[];
   mapEnabled: boolean;
   maxVideos: number;
   /** Platform default currency — every dashboard figure is shown in this currency. */
@@ -405,11 +407,19 @@ export default function ProfessionalDashboardPage() {
     return Math.max(100, ...vals);
   }, [payload]);
 
-  // Cascading local address options for Profile tab
+  // Cascading local address options for Profile tab. Country options come from
+  // the admin's served markets; local addresses supply the lower levels.
   const addrEntries = useMemo(() => payload?.localAddresses ?? [], [payload]);
+  const servedCountries = useMemo(
+    () => (payload?.servedCountries ?? []).filter((country) => country.enabled),
+    [payload]
+  );
   const countries = useMemo(
-    () => Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
-    [addrEntries]
+    () =>
+      servedCountries.length > 0
+        ? servedCountries.map((country) => country.name)
+        : Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
+    [servedCountries, addrEntries]
   );
   const states = useMemo(
     () =>
@@ -1967,6 +1977,24 @@ export default function ProfessionalDashboardPage() {
                   <p className="text-xs font-semibold text-slate-600 mb-2">
                     Cascading Local Address (Country → State → District → Landmark)
                   </p>
+                  <p className="mb-2 text-[11px] text-slate-500">
+                    Countries follow the administrator’s Settings → Countries to Serve list. States,
+                    districts and landmarks follow Settings → Local Addresses.
+                  </p>
+                  {bizCountry && !countries.includes(bizCountry) ? (
+                    <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      Your saved country ({bizCountry}) is not one the administrator currently serves.
+                      Choose a served country to update your address.
+                    </p>
+                  ) : null}
+                  {bizCountry &&
+                  countries.includes(bizCountry) &&
+                  !addrEntries.some((a) => a.country === bizCountry) ? (
+                    <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      No states or districts are configured for {bizCountry} yet. Ask the administrator
+                      to add Local Address entries for this country.
+                    </p>
+                  ) : null}
                   {addrEntries.length === 0 ? (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                       No locations configured yet. Ask the administrator to add entries in Settings →
