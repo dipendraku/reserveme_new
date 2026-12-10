@@ -73,6 +73,37 @@ npm run typecheck  # tsc --noEmit
 npm run export     # production Android bundle (dist/)
 ```
 
+## 2.1 EAS Build (installable APK / store builds)
+
+`eas.json` lives in this folder (`mobile/`) with three profiles:
+
+| Profile | Output | Use |
+| --- | --- | --- |
+| `development` | APK + dev client | custom dev client instead of Expo Go |
+| `preview` | APK | installable build to test on real phones |
+| `production` | AAB (version auto-increment) | Google Play / App Store |
+
+### Building from the Expo dashboard (GitHub)
+
+1. The repository root is the **web app**, so in the build configuration set
+   **base directory = `mobile`** — otherwise EAS looks for `/eas.json` at the repo root and
+   fails with *"Failed to read /mobile/eas.json"*.
+2. Link the app to an EAS project once (the dashboard offers **Create project** on the first
+   build, or run `npx eas-cli init` locally). Linking writes
+   `expo.extra.eas.projectId` into `app.json`.
+3. Add the runtime configuration as **EAS environment variables**
+   (Project → Environment variables, `production` + `preview`):
+   - `EXPO_PUBLIC_API_ORIGIN` — e.g. `https://app.reserveme.org`
+   - `EXPO_PUBLIC_MOBILE_API_KEY` — the key from Admin → Settings → Mobile App
+   `.env` is gitignored, so a cloud build never sees it; without these two variables the app
+   falls back to `http://10.0.2.2:3000` (emulator loopback) and reports "Server unreachable".
+4. Pick the `preview` profile to get an APK you can side-load, or `production` for Play Store
+   submission (`eas submit -p android`).
+
+> `EXPO_PUBLIC_*` values are **inlined into the JS bundle**, so anyone with the APK can read
+> the mobile API key. Keep the API reachable only over HTTPS, and rotate the key in the admin
+> console if a build ever leaks.
+
 ## 3. Sign-in
 
 The first screen is **native and mobile-first**: abstract shard artwork on navy, an
