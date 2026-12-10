@@ -33,7 +33,7 @@ function paymentLabel(method: string): string {
 function BookContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, isSessionLoading } = useAppSession();
+  const { user, verification, isSessionLoading } = useAppSession();
 
   const initialProviderId = searchParams.get('provider') ?? 'pro-elena';
   const initialServiceId = searchParams.get('service') ?? '';
@@ -95,7 +95,11 @@ function BookContent() {
       : currentProvider.services[0]?.id ?? '';
   }, [currentProvider, selectedServiceId]);
 
-  const verificationMissing = Boolean(user) && (!user?.emailVerified || !user?.phoneVerified);
+  // Only customers must verify, and the admin decides whether one verified
+  // contact (email OR mobile) is enough or both are required. Never re-derive
+  // this from the raw flags — `verification.satisfied` carries the policy.
+  const verificationMissing =
+    Boolean(user) && user?.role === 'customer' && verification?.satisfied === false;
   const returnTo = `/book?provider=${encodeURIComponent(selectedProviderId)}&service=${encodeURIComponent(effectiveServiceId || selectedServiceId)}`;
   const verifyHref = `/verify?next=${encodeURIComponent(returnTo)}`;
   const signInHref = `/login?next=${encodeURIComponent(returnTo)}`;
@@ -148,6 +152,7 @@ function BookContent() {
       setError('Please select a service, date, and open time slot.');
       return;
     }
+    if (isSessionLoading) return;
     if (!user) {
       router.push(signInHref);
       return;
@@ -271,7 +276,9 @@ function BookContent() {
                 <span className="flex items-center gap-2">
                   <ShieldAlert className="size-4 shrink-0" />
                   {user
-                    ? 'Verify both your email and mobile number to book a service.'
+                    ? verification?.mode === 'either'
+                      ? 'Verify your email address or your mobile number to book a service.'
+                      : 'Verify both your email and mobile number to book a service.'
                     : 'Sign in to your verified ReserveMe account to book a service.'}
                 </span>
                 <Link

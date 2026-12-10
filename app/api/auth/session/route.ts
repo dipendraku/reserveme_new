@@ -23,6 +23,7 @@ import {
   resolveChallengeMethod,
   verifyLoginChallenge,
 } from '@/lib/two-factor.server';
+import { getVerificationSummary } from '@/lib/verification.server';
 import type { UserAccount, UserRole } from '@/lib/types';
 
 const passwordResetCodes = new Map<
@@ -220,6 +221,7 @@ export async function GET() {
       {
         user: null,
         providerId: null,
+        verification: null,
         backend: getSupabaseBackendStatus(),
       },
       {
@@ -238,6 +240,7 @@ export async function GET() {
       {
         user: null,
         providerId: null,
+        verification: null,
         backend: getSupabaseBackendStatus(),
       },
       {
@@ -256,6 +259,8 @@ export async function GET() {
     {
       user,
       providerId: linkedPro?.id ?? null,
+      // `satisfied` already applies the admin's either/both policy.
+      verification: getVerificationSummary(user),
       backend: getSupabaseBackendStatus(),
     },
     {

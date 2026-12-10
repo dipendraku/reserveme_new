@@ -109,7 +109,7 @@ export default function VerifyScreen() {
       </Card>
 
       <Button
-        label={emailVerified && phoneVerified ? 'Continue' : 'Browse while you verify'}
+        label={me?.verification.satisfied !== false ? 'Continue' : 'Browse while you verify'}
         variant="ghost"
         icon="arrow-right"
         onPress={() => router.replace(homeRouteForRole(user?.role))}
