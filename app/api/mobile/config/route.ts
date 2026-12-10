@@ -4,6 +4,7 @@ import {
   generateMobileApiKey,
   getMobileSettings,
   getMobileUsage,
+  isMobileKeyManagedByEnv,
   MOBILE_API_PREFIX,
 } from '@/lib/mobile-auth.server';
 import { bumpStoreVersion, getStore } from '@/lib/store.server';
@@ -34,10 +35,10 @@ function statusPayload(request: Request): MobileAppStatus {
     keyConfigured: Boolean(mobile?.apiKey),
     keyCreatedAt: mobile?.keyCreatedAt ?? null,
     keyLabel: mobile?.keyLabel ?? 'Mobile app',
+    managedByEnv: isMobileKeyManagedByEnv(),
     apiBaseUrl: baseUrlFrom(request),
   };
 }
-
 /** Admin-only: full mobile access config, including the secret API key. */
 export async function GET(request: Request) {
   const actor = await getAdminActor();

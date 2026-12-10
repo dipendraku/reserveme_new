@@ -50,7 +50,19 @@ interface ReserveStore {
   version: number;
 }
 
-const PERSIST_FILE = path.join('/tmp', 'reserveme-store-v3.json');
+/**
+ * Where the JSON store is persisted.
+ *
+ * Local dev keeps the historical `/tmp` location. A deployment (VPS, cPanel,
+ * Docker) should point `RESERVEME_STORE_FILE` at a durable path such as
+ * `<app>/.data/reserveme-store.json`, otherwise data resets whenever the
+ * temporary directory is cleared or the process is redeployed.
+ */
+const PERSIST_FILE = (() => {
+  const configured = process.env.RESERVEME_STORE_FILE?.trim();
+  if (!configured) return path.join('/tmp', 'reserveme-store-v3.json');
+  return path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
+})();
 
 const DEFAULT_HOURS: WeeklySlot[] = [
   { weekday: 0, label: 'Sunday', enabled: false, startTime: '10:00', endTime: '16:00' },
@@ -1731,6 +1743,7 @@ function loadPersistedStore(): ReserveStore | null {
 
 function saveStoreToDisk(store: ReserveStore): void {
   try {
+    fs.mkdirSync(path.dirname(PERSIST_FILE), { recursive: true });
     fs.writeFileSync(PERSIST_FILE, JSON.stringify(store), 'utf8');
   } catch {
     // Ignore read-only filesystem errors

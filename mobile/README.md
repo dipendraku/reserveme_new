@@ -27,20 +27,26 @@ logo mark and slate canvas. The launch screen and the in-app loader reuse the we
 
 ## 1. Connect the app to your ReserveMe instance
 
-1. In the web app, sign in as an administrator.
-2. Go to **Settings → Mobile App**, enable access and **Generate API key**.
-3. Copy the API base URL and the key.
+The mobile API is served by the **same Next.js deployment as the website** (`/api/mobile/v1`),
+so there is no extra service to host: once the web app is live the app talks to
+`https://<your-domain>/api/mobile/v1`.
 
-Then either bake them into the build:
+`mobile/.env` holds the two values:
 
-```bash
-cp .env.example .env
-# EXPO_PUBLIC_API_ORIGIN=https://app.reserveme.org
-# EXPO_PUBLIC_MOBILE_API_KEY=mob_...
+```
+EXPO_PUBLIC_API_ORIGIN=https://reserveme.org      # live deployment
+EXPO_PUBLIC_MOBILE_API_KEY=mob_...                # must equal MOBILE_API_KEY on the server
 ```
 
-or set them at runtime from the sign-in screen → **API connection settings** (handy for
+You can also set them at runtime from the sign-in screen → **API connection settings** (handy for
 device testing and switching between staging and production).
+
+For EAS builds, set both values as **project environment variables in the Expo dashboard** —
+`mobile/.env` is gitignored and never uploaded.
+
+> Prefer pinning the key on the server: set `MOBILE_API_KEY` in the deployment's environment
+> instead of generating it in the admin console. It then survives restarts/redeploys and the
+> console shows "Managed by environment".
 
 ### Local dev on a phone (Expo Go)
 

@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
-import { authorizeMobileRequest, issueMobileToken } from '@/lib/mobile-auth.server';
-import { getStore } from '@/lib/store.server';
-import { verifyUserPassword } from '@/lib/store.server';
+import {
+  authorizeMobileRequest,
+  getMobileApiKey,
+  issueMobileToken,
+} from '@/lib/mobile-auth.server';
+import { getStore, verifyUserPassword } from '@/lib/store.server';
 import { isCustomerVerified } from '@/lib/verification.server';
 
 /** Email + password sign-in that returns a bearer token for the mobile app. */
@@ -32,7 +35,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const apiKey = store.settings.mobile.apiKey;
+  const apiKey = getMobileApiKey();
   const token = issueMobileToken(user, apiKey);
   user.lastActiveAt = new Date().toISOString();
 

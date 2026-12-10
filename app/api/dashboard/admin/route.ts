@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { generateTemporaryPassword } from '@/lib/auth-crypto.server';
 import { isEmailConfigured, sendBulkEmails, sendTransactionalEmail } from '@/lib/email.server';
+import { isMobileKeyManagedByEnv } from '@/lib/mobile-auth.server';
 import { getSmtpPublicConfig, verifySmtpConnection } from '@/lib/mailer.server';
 import { sendCommissionReminders } from '@/lib/notifications.server';
 import { getSmsPublicConfig, sendSms } from '@/lib/sms.server';
@@ -152,6 +153,7 @@ export async function GET() {
         keyConfigured: Boolean(store.settings.mobile?.apiKey),
         keyCreatedAt: store.settings.mobile?.keyCreatedAt ?? null,
         keyLabel: store.settings.mobile?.keyLabel ?? 'Mobile app',
+        managedByEnv: isMobileKeyManagedByEnv(),
       },
       services: buildServicesSummary(),
       subscriptionPlans: store.subscriptionPlans,

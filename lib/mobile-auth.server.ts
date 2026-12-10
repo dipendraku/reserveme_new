@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getStore } from './store.server';
-import type { UserAccount } from './types';
+import type { MobileAppSettings, UserAccount } from './types';
 
 export const MOBILE_API_PREFIX = '/api/mobile/v1';
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -35,8 +35,36 @@ export function generateMobileApiKey(): string {
   return `mob_${randomBytes(24).toString('hex')}`;
 }
 
-export function getMobileSettings() {
-  return getStore().settings.mobile;
+/**
+ * A deployment can pin the mobile credentials in the environment instead of the
+ * JSON store (`MOBILE_API_KEY`, `MOBILE_ACCESS_ENABLED`). That keeps the mobile
+ * API working after a restart/redeploy even if the store file is recreated, and
+ * is the recommended setup for production.
+ */
+function envMobileKey(): string {
+  return (process.env.MOBILE_API_KEY ?? '').trim();
+}
+
+export function isMobileKeyManagedByEnv(): boolean {
+  return envMobileKey().length > 0;
+}
+
+/** Effective mobile settings: env wins over the admin-console value. */
+export function getMobileSettings(): MobileAppSettings {
+  const stored = getStore().settings.mobile;
+  const key = envMobileKey();
+  if (!key) return stored;
+  return {
+    ...stored,
+    enabled: (process.env.MOBILE_ACCESS_ENABLED ?? 'true').trim().toLowerCase() !== 'false',
+    apiKey: key,
+    keyLabel: stored?.keyLabel || 'Mobile app (environment)',
+  };
+}
+
+/** The key that signs user tokens — always the effective one. */
+export function getMobileApiKey(): string {
+  return getMobileSettings().apiKey ?? '';
 }
 
 /** The API key is only accepted while mobile access is enabled. */

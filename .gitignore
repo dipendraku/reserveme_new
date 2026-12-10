@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .uploads/
+
+# Runtime JSON store (RESERVEME_STORE_FILE)
+.data/

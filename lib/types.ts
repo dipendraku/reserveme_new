@@ -336,6 +336,8 @@ export interface MobileAppSettings {
 export interface MobileAppStatus {
   enabled: boolean;
   keyConfigured: boolean;
+  /** True when `MOBILE_API_KEY` in the environment overrides the admin console. */
+  managedByEnv: boolean;
   keyCreatedAt: string | null;
   keyLabel: string;
   apiBaseUrl: string;

@@ -121,6 +121,7 @@ interface AdminPayload {
   mobileStatus: {
     enabled: boolean;
     keyConfigured: boolean;
+    managedByEnv?: boolean;
     keyCreatedAt: string | null;
     keyLabel: string;
   };
@@ -244,6 +245,7 @@ export default function AdminDashboardPage() {
     apiBaseUrl: string;
     apiKey: string;
     keyCreatedAt: string | null;
+    managedByEnv?: boolean;
     usage: { requests: number; lastUsedAt: string | null; lastEndpoint: string | null };
   } | null>(null);
   const [mobileBusy, setMobileBusy] = useState(false);
@@ -4873,6 +4875,17 @@ export default function AdminDashboardPage() {
                     {mobileError && (
                       <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                         {mobileError}
+                      </p>
+                    )}
+
+                    {mobileConfig?.managedByEnv && (
+                      <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                        <strong className="font-semibold">Managed by environment.</strong>{' '}
+                        <code className="rounded bg-white/70 px-1">MOBILE_API_KEY</code> is set on the
+                        server, so this key wins over anything saved here. Rotate it by changing the
+                        environment variable and redeploying;{' '}
+                        <code className="rounded bg-white/70 px-1">MOBILE_ACCESS_ENABLED=false</code>{' '}
+                        switches mobile access off.
                       </p>
                     )}
 
