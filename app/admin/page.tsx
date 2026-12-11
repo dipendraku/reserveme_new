@@ -78,6 +78,7 @@ import type {
   UserAccount,
   UserRole,
   WhatsappLogRecord,
+  WhatsappPublicConfig,
 } from '@/lib/types';
 
 interface IssuedCredentials {
@@ -118,6 +119,7 @@ interface AdminPayload {
   settings: PlatformSettings;
   smtpStatus: SmtpPublicConfig;
   smsStatus: SmsPublicConfig;
+  whatsappStatus: WhatsappPublicConfig;
   mobileStatus: {
     enabled: boolean;
     keyConfigured: boolean;
@@ -239,6 +241,27 @@ export default function AdminDashboardPage() {
   const [smsTestTo, setSmsTestTo] = useState('');
   const [smsTesting, setSmsTesting] = useState(false);
 
+  // WhatsApp delivery drafts (Cloud API or generic webhook)
+  const [waEnabled, setWaEnabled] = useState(false);
+  const [waProvider, setWaProvider] = useState<'meta' | 'webhook'>('meta');
+  const [waPhoneNumberId, setWaPhoneNumberId] = useState('');
+  const [waWabaId, setWaWabaId] = useState('');
+  const [waAccessToken, setWaAccessToken] = useState('');
+  const [waClearToken, setWaClearToken] = useState(false);
+  const [waVerifyToken, setWaVerifyToken] = useState('');
+  const [waClearVerifyToken, setWaClearVerifyToken] = useState(false);
+  const [waApiVersion, setWaApiVersion] = useState('v21.0');
+  const [waSenderNumber, setWaSenderNumber] = useState('');
+  const [waDefaultDialCode, setWaDefaultDialCode] = useState('');
+  const [waNotificationsEnabled, setWaNotificationsEnabled] = useState(true);
+  const [waQueueAlertsEnabled, setWaQueueAlertsEnabled] = useState(true);
+  const [waMarketingEnabled, setWaMarketingEnabled] = useState(false);
+  const [waMarketingTemplateName, setWaMarketingTemplateName] = useState('');
+  const [waMarketingTemplateLang, setWaMarketingTemplateLang] = useState('en');
+  const [waWebhookUrl, setWaWebhookUrl] = useState('');
+  const [waTestTo, setWaTestTo] = useState('');
+  const [waTesting, setWaTesting] = useState(false);
+
   // Mobile app access
   const [mobileConfig, setMobileConfig] = useState<{
     enabled: boolean;
@@ -259,6 +282,7 @@ export default function AdminDashboardPage() {
     'customers'
   );
   const [marketingSending, setMarketingSending] = useState(false);
+  const [marketingWhatsappSending, setMarketingWhatsappSending] = useState(false);
 
   // New module drafts
   const [serviceSearch, setServiceSearch] = useState('');
@@ -311,6 +335,7 @@ export default function AdminDashboardPage() {
     | 'security'
     | 'verification'
     | 'sms'
+    | 'whatsapp'
     | 'map'
     | 'mobile'
   >('fees');
@@ -462,6 +487,26 @@ export default function AdminDashboardPage() {
     setSmsOtpEnabled(sms?.otpEnabled !== false);
     setSmsNotificationsEnabled(sms?.notificationsEnabled !== false);
 
+    const wa = data.settings.whatsapp;
+    const waStatus = data.whatsappStatus;
+    setWaEnabled(Boolean(wa?.enabled ?? waStatus?.enabled));
+    setWaProvider(wa?.provider === 'webhook' ? 'webhook' : 'meta');
+    setWaPhoneNumberId(wa?.phoneNumberId || waStatus?.phoneNumberId || '');
+    setWaWabaId(wa?.wabaId || waStatus?.wabaId || '');
+    setWaAccessToken('');
+    setWaClearToken(false);
+    setWaVerifyToken('');
+    setWaClearVerifyToken(false);
+    setWaApiVersion(wa?.apiVersion || waStatus?.apiVersion || 'v21.0');
+    setWaSenderNumber(wa?.senderNumber || waStatus?.senderNumber || '');
+    setWaDefaultDialCode(wa?.defaultDialCode || waStatus?.defaultDialCode || '');
+    setWaNotificationsEnabled(wa?.notificationsEnabled !== false);
+    setWaQueueAlertsEnabled(wa?.queueAlertsEnabled !== false);
+    setWaMarketingEnabled(wa?.marketingEnabled === true);
+    setWaMarketingTemplateName(wa?.marketingTemplateName || '');
+    setWaMarketingTemplateLang(wa?.marketingTemplateLang || 'en');
+    setWaWebhookUrl(wa?.webhookUrl || '');
+
     if (data.settings.categories.length > 0) {
       setNewProCategory((prev) =>
         data.settings.categories.includes(prev) ? prev : data.settings.categories[0]
@@ -588,6 +633,47 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleSaveWhatsappSettings = async () => {
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_whatsapp_settings',
+      waEnabled,
+      waProvider,
+      waPhoneNumberId,
+      waWabaId,
+      waAccessToken: waAccessToken.trim() || undefined,
+      waClearToken,
+      waVerifyToken: waVerifyToken.trim() || undefined,
+      waClearVerifyToken,
+      waApiVersion,
+      waSenderNumber,
+      waDefaultDialCode,
+      waNotificationsEnabled,
+      waQueueAlertsEnabled,
+      waMarketingEnabled,
+      waMarketingTemplateName,
+      waMarketingTemplateLang,
+      waWebhookUrl,
+    });
+    setWaAccessToken('');
+    setWaVerifyToken('');
+    setWaClearToken(false);
+    setWaClearVerifyToken(false);
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleTestWhatsapp = async () => {
+    setWaTesting(true);
+    try {
+      const result = await runAdminMutation<{ message?: string }>({
+        action: 'test_whatsapp',
+        waTestTo,
+      });
+      if (result?.message) showNotice(result.message);
+    } finally {
+      setWaTesting(false);
+    }
+  };
+
   const loadMobileConfig = async () => {
     setMobileError(null);
     try {
@@ -701,6 +787,40 @@ export default function AdminDashboardPage() {
       }
     } finally {
       setMarketingSending(false);
+    }
+  };
+
+  const handleSendMarketingWhatsapp = async () => {
+    if (!marketingSubject.trim() || !marketingMessage.trim()) {
+      setError('Enter a marketing subject and message before sending.');
+      return;
+    }
+    const audienceLabel =
+      marketingAudience === 'all'
+        ? 'all active users'
+        : marketingAudience === 'professionals'
+          ? 'all professionals'
+          : 'all customers';
+    if (!window.confirm(`Send this marketing message over WhatsApp to ${audienceLabel}?`)) return;
+
+    setMarketingWhatsappSending(true);
+    try {
+      const result = await runAdminMutation<{
+        message?: string;
+        broadcast?: { sent: number };
+      }>({
+        action: 'send_marketing_whatsapp',
+        marketingSubject: marketingSubject.trim(),
+        marketingMessage: marketingMessage.trim(),
+        marketingAudience,
+      });
+      if (result?.message) showNotice(result.message);
+      if (result?.broadcast?.sent && result.broadcast.sent > 0) {
+        setMarketingSubject('');
+        setMarketingMessage('');
+      }
+    } finally {
+      setMarketingWhatsappSending(false);
     }
   };
 
@@ -2510,15 +2630,34 @@ export default function AdminDashboardPage() {
                   />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleSendMarketingEmail()}
-                  disabled={marketingSending}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A] disabled:opacity-60"
-                >
-                  <Send className="size-3.5" />
-                  <span>{marketingSending ? 'Sending campaign…' : 'Send Marketing Email'}</span>
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendMarketingEmail()}
+                    disabled={marketingSending}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-5 text-xs font-semibold text-white hover:bg-[#0A4A8A] disabled:opacity-60"
+                  >
+                    <Send className="size-3.5" />
+                    <span>{marketingSending ? 'Sending campaign…' : 'Send Marketing Email'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSendMarketingWhatsapp()}
+                    disabled={marketingWhatsappSending}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                  >
+                    <MessageCircle className="size-3.5" />
+                    <span>
+                      {marketingWhatsappSending
+                        ? 'Sending on WhatsApp…'
+                        : 'Send Marketing WhatsApp'}
+                    </span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  WhatsApp broadcasts need the marketing switch enabled in{' '}
+                  <strong className="font-semibold text-[#0A1628]">Settings → WhatsApp</strong>.
+                </p>
               </section>
 
               <section className="rounded-xl border border-slate-200 bg-white p-6">
@@ -4131,6 +4270,7 @@ export default function AdminDashboardPage() {
                   { id: 'security' as const, label: 'Security & 2FA', icon: ShieldCheck },
                   { id: 'verification' as const, label: 'Customer Verification', icon: BadgeCheck },
                   { id: 'sms' as const, label: 'SMS & OTP', icon: MessageCircle },
+                  { id: 'whatsapp' as const, label: 'WhatsApp', icon: MessageSquareWarning },
                   { id: 'map' as const, label: 'Map Setup', icon: MapPin },
                   { id: 'mobile' as const, label: 'Mobile App', icon: Smartphone },
                 ].map((sub) => {
@@ -5305,6 +5445,386 @@ export default function AdminDashboardPage() {
                         <span>{smsTesting ? 'Sending…' : 'Send test SMS'}</span>
                       </button>
                     </div>
+                  </section>
+                </div>
+              )}
+
+              {settingsSubTab === 'whatsapp' && (
+                <div className="max-w-4xl space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                          <MessageCircle className="size-4 text-[#0E63B0]" />
+                          <span>WhatsApp notifications</span>
+                        </h2>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          Order confirmations, queue position + average wait updates and marketing
+                          broadcasts are all delivered over WhatsApp. Use the official{' '}
+                          <strong className="font-semibold text-[#0A1628]">WhatsApp Cloud API</strong>{' '}
+                          or forward to your own bridge/webhook.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          payload.whatsappStatus?.configured
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : payload.whatsappStatus?.enabled
+                              ? 'bg-amber-50 text-amber-700'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {payload.whatsappStatus?.configured
+                          ? 'WhatsApp ready'
+                          : payload.whatsappStatus?.enabled
+                            ? 'Needs credentials'
+                            : 'Disabled'}
+                      </span>
+                    </div>
+
+                    {/* Callback URL — copy this into Meta (or the bridge). */}
+                    <div className="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                      <p className="text-[11px] font-semibold tracking-wide text-sky-900 uppercase">
+                        Webhook callback URL (paste into Meta → WhatsApp → Configuration)
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <code className="min-w-0 flex-1 truncate rounded-lg border border-sky-200 bg-white px-3 py-2 font-mono text-[11px] text-[#0A1628]">
+                          {payload.whatsappStatus?.webhookCallbackUrl ??
+                            'https://your-domain/api/whatsapp/webhook'}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyMobileValue(
+                              payload.whatsappStatus?.webhookCallbackUrl ?? '',
+                              'url'
+                            )
+                          }
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                        >
+                          <Copy className="size-3.5" />
+                          <span>{mobileCopied === 'url' ? 'Copied' : 'Copy URL'}</span>
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[11px] text-sky-900/80">
+                        Subscribe these fields: <code className="font-mono">messages</code> (inbound +
+                        delivery status) and{' '}
+                        <code className="font-mono">message_template_status_update</code>. Meta calls
+                        this URL with your <strong>verify token</strong> below — save it with the same
+                        value or the handshake fails.
+                      </p>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSaveWhatsappSettings();
+                      }}
+                      className="space-y-4"
+                    >
+                      <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={waEnabled}
+                          onChange={(e) => setWaEnabled(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          <strong className="font-semibold text-[#0A1628]">
+                            Enable WhatsApp messaging
+                          </strong>
+                          <span className="mt-0.5 block text-slate-500">
+                            Master switch. When off every WhatsApp message is skipped (logged as a
+                            preview) and the website is unaffected.
+                          </span>
+                        </span>
+                      </label>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Transport
+                          </label>
+                          <select
+                            value={waProvider}
+                            onChange={(e) => setWaProvider(e.target.value as 'meta' | 'webhook')}
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                          >
+                            <option value="meta">WhatsApp Cloud API (Meta, official)</option>
+                            <option value="webhook">Webhook bridge (Twilio / Baileys / n8n…)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Sender / display number
+                          </label>
+                          <input
+                            type="text"
+                            value={waSenderNumber}
+                            onChange={(e) => setWaSenderNumber(e.target.value)}
+                            placeholder="+1 (415) 555-0100"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      {waProvider === 'meta' ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Phone number ID
+                            </label>
+                            <input
+                              type="text"
+                              value={waPhoneNumberId}
+                              onChange={(e) => setWaPhoneNumberId(e.target.value)}
+                              placeholder="102345678901234"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              WhatsApp Business Account ID
+                            </label>
+                            <input
+                              type="text"
+                              value={waWabaId}
+                              onChange={(e) => setWaWabaId(e.target.value)}
+                              placeholder="Optional — used for template management"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Permanent access token
+                            </label>
+                            <input
+                              type="password"
+                              value={waAccessToken}
+                              onChange={(e) => setWaAccessToken(e.target.value)}
+                              placeholder={
+                                payload.whatsappStatus?.tokenConfigured
+                                  ? '•••••••• (unchanged)'
+                                  : 'EAAG… system-user token'
+                              }
+                              autoComplete="new-password"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Graph API version
+                            </label>
+                            <input
+                              type="text"
+                              value={waApiVersion}
+                              onChange={(e) => setWaApiVersion(e.target.value)}
+                              placeholder="v21.0"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Bridge webhook URL
+                          </label>
+                          <input
+                            type="url"
+                            value={waWebhookUrl}
+                            onChange={(e) => setWaWebhookUrl(e.target.value)}
+                            placeholder="https://bridge.example.com/whatsapp/send"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Receives <code className="font-mono">{`{ from, to, recipientName, message, category }`}</code>{' '}
+                            as JSON.
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Webhook verify token
+                          </label>
+                          <input
+                            type="password"
+                            value={waVerifyToken}
+                            onChange={(e) => setWaVerifyToken(e.target.value)}
+                            placeholder={
+                              payload.whatsappStatus?.verifyTokenConfigured
+                                ? '•••••••• (unchanged)'
+                                : 'Any secret string you paste into Meta'
+                            }
+                            autoComplete="new-password"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Default country dial code
+                          </label>
+                          <input
+                            type="text"
+                            value={waDefaultDialCode}
+                            onChange={(e) => setWaDefaultDialCode(e.target.value)}
+                            placeholder="+977"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Applied to numbers saved without a country code.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 rounded-xl border border-slate-200 p-3 text-xs">
+                        <p className="font-semibold text-[#0A1628]">Send WhatsApp for</p>
+                        {[
+                          {
+                            checked: waNotificationsEnabled,
+                            set: setWaNotificationsEnabled,
+                            label: 'Order & booking notifications',
+                            hint: 'Confirmation to the customer and the new order to the studio.',
+                          },
+                          {
+                            checked: waQueueAlertsEnabled,
+                            set: setWaQueueAlertsEnabled,
+                            label: 'Queue position & average wait time',
+                            hint: '“You are next” plus wait updates whenever the queue moves.',
+                          },
+                          {
+                            checked: waMarketingEnabled,
+                            set: setWaMarketingEnabled,
+                            label: 'Marketing broadcasts',
+                            hint: 'Promotions to customers / professionals. Meta requires an approved template.',
+                          },
+                        ].map((option) => (
+                          <label key={option.label} className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              checked={option.checked}
+                              onChange={(e) => option.set(e.target.checked)}
+                              className="mt-0.5"
+                            />
+                            <span>
+                              <strong className="font-semibold text-[#0A1628]">{option.label}</strong>
+                              <span className="mt-0.5 block text-slate-500">{option.hint}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+
+                      {waMarketingEnabled && waProvider === 'meta' && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Marketing template name
+                            </label>
+                            <input
+                              type="text"
+                              value={waMarketingTemplateName}
+                              onChange={(e) => setWaMarketingTemplateName(e.target.value)}
+                              placeholder="reserveme_promo"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              Template language
+                            </label>
+                            <input
+                              type="text"
+                              value={waMarketingTemplateLang}
+                              onChange={(e) => setWaMarketingTemplateLang(e.target.value)}
+                              placeholder="en / en_US"
+                              className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                            />
+                          </div>
+                          <p className="text-[11px] text-slate-500 sm:col-span-2">
+                            Body variables: <code className="font-mono">{'{{1}}'}</code> = recipient name,{' '}
+                            <code className="font-mono">{'{{2}}'}</code> = subject + message. Leave the
+                            name empty to send plain text (works only inside the 24-hour window).
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                        >
+                          Save WhatsApp settings
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+                    <h3 className="text-sm font-semibold text-[#0A1628]">Send a test message</h3>
+                    <p className="text-xs text-slate-500">
+                      Uses the saved transport. Save your changes first.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="tel"
+                        value={waTestTo}
+                        onChange={(e) => setWaTestTo(e.target.value)}
+                        placeholder="+977 98XXXXXXXX"
+                        className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleTestWhatsapp()}
+                        disabled={waTesting}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white hover:bg-[#0A4A8A] disabled:opacity-60"
+                      >
+                        <Send className="size-3.5" />
+                        <span>{waTesting ? 'Sending…' : 'Send test WhatsApp'}</span>
+                      </button>
+                    </div>
+                    {payload.whatsappStatus?.source === 'environment' && (
+                      <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                        Credentials are also present in the environment (
+                        <code className="font-mono">WHATSAPP_ACCESS_TOKEN</code>). Values saved here
+                        win; clear the console field to fall back to the environment.
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-[#0A1628]">
+                        Production checklist
+                      </h3>
+                      <a
+                        href="https://developers.facebook.com/docs/whatsapp/cloud-api/guides/set-up-whatsapp-communication"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-[#0E63B0] hover:underline"
+                      >
+                        Meta setup guide ↗
+                      </a>
+                    </div>
+                    <ol className="list-decimal space-y-1.5 pl-4 text-xs text-slate-600">
+                      <li>
+                        Create a Meta app → add the <strong>WhatsApp</strong> product → copy the{' '}
+                        <strong>Phone number ID</strong> and a <strong>permanent token</strong> from a
+                        system user with <code className="font-mono">whatsapp_business_messaging</code>.
+                      </li>
+                      <li>
+                        Paste the <strong>callback URL</strong> above into WhatsApp → Configuration,
+                        enter the same verify token, and subscribe to the <code className="font-mono">messages</code>{' '}
+                        field.
+                      </li>
+                      <li>
+                        Add recipients/numbers to the WhatsApp Business account and get the marketing
+                        template approved before enabling marketing broadcasts.
+                      </li>
+                      <li>
+                        Send a test message above; delivery receipts appear in the WhatsApp log.
+                      </li>
+                    </ol>
                   </section>
                 </div>
               )}

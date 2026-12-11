@@ -182,7 +182,21 @@ export async function createBookingForCustomer(
     await sendWhatsappNotification({
       toPhone: booking.customerPhone,
       recipientName: booking.customerName,
+      category: 'order',
       message: `ReserveMe Confirmed: ${booking.serviceName} at ${booking.providerBusinessName} on ${booking.date} at ${booking.time}. Queue #${booking.queueOrder} (~${booking.queueMinutes} min wait).`,
+    });
+  }
+
+  // The studio also gets the order on WhatsApp so front-desk staff see it instantly.
+  if (store.settings.whatsappEnabled && provider.phone) {
+    await sendWhatsappNotification({
+      toPhone: provider.phone,
+      recipientName: provider.businessName,
+      category: 'order',
+      message:
+        `ReserveMe New Order: ${booking.customerName} booked ${booking.serviceName} on ` +
+        `${booking.date} at ${booking.time}. Queue #${booking.queueOrder} (~${booking.queueMinutes} min wait). ` +
+        `Contact: ${booking.customerPhone || booking.customerEmail}.`,
     });
   }
 

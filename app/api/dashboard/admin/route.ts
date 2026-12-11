@@ -5,7 +5,9 @@ import { isEmailConfigured, sendBulkEmails, sendTransactionalEmail } from '@/lib
 import { isMobileKeyManagedByEnv } from '@/lib/mobile-auth.server';
 import { getSmtpPublicConfig, verifySmtpConnection } from '@/lib/mailer.server';
 import { sendCommissionReminders } from '@/lib/notifications.server';
+import { broadcastWhatsappMarketing } from '@/lib/notifications.server';
 import { getSmsPublicConfig, sendSms } from '@/lib/sms.server';
+import { getWhatsappPublicConfig, resolveWhatsappConfig, sendWhatsappText } from '@/lib/whatsapp.server';
 import { getSupabaseAdmin, getSupabaseBackendStatus } from '@/lib/supabase.server';
 import {
   appendAuditLog,
@@ -56,7 +58,19 @@ function getPublicSettings() {
     smtp: { ...store.settings.smtp, password: '' },
     sms: { ...store.settings.sms, authToken: '' },
     mobile: { ...store.settings.mobile, apiKey: '' },
+    whatsapp: {
+      ...store.settings.whatsapp,
+      accessToken: '',
+      verifyToken: '',
+    },
   };
+}
+
+function baseOrigin(request: Request): string {
+  const forwardedHost = request.headers.get('x-forwarded-host');
+  const forwardedProto = request.headers.get('x-forwarded-proto');
+  if (forwardedHost) return `${forwardedProto ?? 'https'}://${forwardedHost}`;
+  return new URL(request.url).origin;
 }
 
 function audit(
@@ -98,7 +112,7 @@ function buildServicesSummary(): AdminServiceSummary[] {
   );
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const startedAt = performance.now();
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
@@ -155,6 +169,7 @@ export async function GET() {
         keyLabel: store.settings.mobile?.keyLabel ?? 'Mobile app',
         managedByEnv: isMobileKeyManagedByEnv(),
       },
+      whatsappStatus: getWhatsappPublicConfig(baseOrigin(request)),
       services: buildServicesSummary(),
       subscriptionPlans: store.subscriptionPlans,
       providerSubscriptions: store.providerSubscriptions,
@@ -204,6 +219,9 @@ export async function POST(request: Request) {
       | 'send_test_email'
       | 'update_smtp_settings'
       | 'update_sms_settings'
+      | 'update_whatsapp_settings'
+      | 'test_whatsapp'
+      | 'send_marketing_whatsapp'
       | 'test_sms'
       | 'test_smtp_connection'
       | 'send_marketing_email'
@@ -309,6 +327,24 @@ export async function POST(request: Request) {
     smsSenderName?: string;
     smsOtpEnabled?: boolean;
     smsNotificationsEnabled?: boolean;
+    waEnabled?: boolean;
+    waProvider?: 'meta' | 'webhook';
+    waPhoneNumberId?: string;
+    waWabaId?: string;
+    waAccessToken?: string;
+    waClearToken?: boolean;
+    waVerifyToken?: string;
+    waClearVerifyToken?: boolean;
+    waApiVersion?: string;
+    waSenderNumber?: string;
+    waDefaultDialCode?: string;
+    waNotificationsEnabled?: boolean;
+    waQueueAlertsEnabled?: boolean;
+    waMarketingEnabled?: boolean;
+    waMarketingTemplateName?: string;
+    waMarketingTemplateLang?: string;
+    waWebhookUrl?: string;
+    waTestTo?: string;
     smsTestTo?: string;
     marketingSubject?: string;
     marketingMessage?: string;
@@ -881,6 +917,126 @@ export async function POST(request: Request) {
     );
 
     return NextResponse.json({ settings: getPublicSettings(), smsStatus, message });
+  }
+
+  if (body.action === 'update_whatsapp_settings') {
+    const previous = store.settings.whatsapp;
+    const text = (value: string | undefined, fallback: string) =>
+      value === undefined ? fallback : value.trim();
+    const flag = (value: boolean | undefined, fallback: boolean) =>
+      value === undefined ? fallback : Boolean(value);
+
+    store.settings.whatsapp = {
+      enabled: flag(body.waEnabled, previous.enabled),
+      provider: body.waProvider === 'webhook' ? 'webhook' : body.waProvider === 'meta' ? 'meta' : previous.provider,
+      phoneNumberId: text(body.waPhoneNumberId, previous.phoneNumberId),
+      wabaId: text(body.waWabaId, previous.wabaId),
+      accessToken: body.waClearToken ? '' : (body.waAccessToken ?? '').trim() || previous.accessToken,
+      verifyToken: body.waClearVerifyToken
+        ? ''
+        : (body.waVerifyToken ?? '').trim() || previous.verifyToken,
+      apiVersion: text(body.waApiVersion, previous.apiVersion) || 'v21.0',
+      senderNumber: text(body.waSenderNumber, previous.senderNumber),
+      defaultDialCode: text(body.waDefaultDialCode, previous.defaultDialCode),
+      notificationsEnabled: flag(body.waNotificationsEnabled, previous.notificationsEnabled),
+      queueAlertsEnabled: flag(body.waQueueAlertsEnabled, previous.queueAlertsEnabled),
+      marketingEnabled: flag(body.waMarketingEnabled, previous.marketingEnabled),
+      marketingTemplateName: text(body.waMarketingTemplateName, previous.marketingTemplateName),
+      marketingTemplateLang: text(body.waMarketingTemplateLang, previous.marketingTemplateLang) || 'en',
+      webhookUrl: text(body.waWebhookUrl, previous.webhookUrl),
+    };
+
+    // Keep the legacy switches (used by older screens) aligned.
+    store.settings.whatsappEnabled = store.settings.whatsapp.enabled;
+    if (store.settings.whatsapp.senderNumber) {
+      store.settings.whatsappSenderNumber = store.settings.whatsapp.senderNumber;
+    }
+
+    bumpStoreVersion();
+    const whatsappStatus = getWhatsappPublicConfig(baseOrigin(request));
+    audit(
+      actor,
+      request,
+      'update_whatsapp_settings',
+      'settings',
+      'whatsapp',
+      `Updated WhatsApp configuration (provider=${store.settings.whatsapp.provider}, enabled=${store.settings.whatsapp.enabled}, marketing=${store.settings.whatsapp.marketingEnabled})`
+    );
+
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      whatsappStatus,
+      message: store.settings.whatsapp.enabled
+        ? whatsappStatus.configured
+          ? 'WhatsApp settings saved. Notifications, queue alerts and order updates are live.'
+          : 'WhatsApp enabled, but it is not configured yet — add the Cloud API credentials or a webhook URL.'
+        : 'WhatsApp disabled. No WhatsApp message will be sent.',
+    });
+  }
+
+  if (body.action === 'test_whatsapp') {
+    const to = (body.waTestTo ?? '').trim();
+    if (!to) {
+      return NextResponse.json({ error: 'Enter a WhatsApp number for the test.' }, { status: 400 });
+    }
+    const result = await sendWhatsappText({
+      toPhone: to,
+      recipientName: actor.name,
+      category: 'system',
+      message: `ReserveMe test message ✅ — WhatsApp delivery from ${store.settings.whatsapp.provider === 'meta' ? 'the WhatsApp Cloud API' : 'your webhook bridge'} is working. Sent ${new Date().toLocaleString()}.`,
+    });
+    const whatsappStatus = getWhatsappPublicConfig(baseOrigin(request));
+    return NextResponse.json(
+      {
+        whatsappStatus,
+        whatsappSent: result.ok,
+        message: result.ok
+          ? `Test message sent to ${to}. ${result.message}`
+          : `Test message not sent: ${result.message}`,
+      },
+      { status: result.ok ? 200 : result.status === 'not_configured' ? 503 : 502 }
+    );
+  }
+
+  if (body.action === 'send_marketing_whatsapp') {
+    const subject = (body.marketingSubject ?? '').trim();
+    const messageBody = (body.marketingMessage ?? '').trim();
+    const audience = body.marketingAudience ?? 'customers';
+
+    if (!subject || !messageBody) {
+      return NextResponse.json(
+        { error: 'Marketing subject and message are required.' },
+        { status: 400 }
+      );
+    }
+    if (!['customers', 'professionals', 'all'].includes(audience)) {
+      return NextResponse.json({ error: 'Invalid marketing audience.' }, { status: 400 });
+    }
+    const whatsapp = resolveWhatsappConfig(baseOrigin(request));
+    if (!whatsapp.configured || !whatsapp.settings.marketingEnabled) {
+      return NextResponse.json(
+        {
+          error:
+            'WhatsApp marketing is not ready. Enable it and add Cloud API credentials (or a webhook) in Settings → WhatsApp.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const result = await broadcastWhatsappMarketing({ subject, message: messageBody, audience });
+    audit(
+      actor,
+      request,
+      'send_marketing_whatsapp',
+      'settings',
+      'whatsapp',
+      `WhatsApp marketing broadcast (${audience}) → sent ${result.sent}/${result.requested}`
+    );
+    return NextResponse.json({
+      whatsappStatus: getWhatsappPublicConfig(baseOrigin(request)),
+      broadcast: result,
+      message: `WhatsApp broadcast finished: ${result.sent} sent, ${result.skipped} skipped, ${result.failures} failed of ${result.requested} recipients.`,
+    });
   }
 
   if (body.action === 'test_sms') {

@@ -612,6 +612,11 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 | `AAKASH_SMS_AUTH_TOKEN` | Aakash SMS v4 auth token fallback (Admin Console → Settings → SMS & OTP wins when set) |
 | `MOBILE_API_KEY` | Pins the `/api/mobile/v1` platform key. When set it **overrides** the key saved in Admin → Settings → Mobile App (the console shows "Managed by environment"), so the mobile API keeps working across restarts/redeploys even if the JSON store is recreated. Put the same value in `mobile/.env` as `EXPO_PUBLIC_MOBILE_API_KEY` |
 | `MOBILE_ACCESS_ENABLED` | `"false"` rejects every mobile request with `503` without rotating the key (defaults to enabled when `MOBILE_API_KEY` is set) |
+| `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Cloud API permanent token (Admin → Settings → WhatsApp wins when set) |
+| `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_WABA_ID` | Meta phone-number id and WhatsApp Business Account id |
+| `WHATSAPP_VERIFY_TOKEN` | Secret echoed by Meta when verifying `/api/whatsapp/webhook` |
+| `WHATSAPP_API_VERSION` / `WHATSAPP_DEFAULT_DIAL_CODE` | Graph version (default `v21.0`) and dial code for numbers stored without one |
+| `WHATSAPP_WEBHOOK_URL` | Bridge endpoint used when the transport is `webhook` |
 | `RESERVEME_STORE_FILE` | Where the JSON store is persisted. Defaults to `/tmp/reserveme-store-v3.json`; on a VPS/cPanel/Docker set a durable path such as `./.data/reserveme-store.json` (relative paths resolve from the project root, the directory is created on write and gitignored) |
 | `DISABLE_HMR` | `next.config.ts`: disables webpack watch when `"true"` |
 | `APP_URL` | Listed in `.env.example` but **not referenced** in code |
@@ -674,7 +679,6 @@ Then smoke-test the affected flow in `npm run dev`:
 Reset demo state by deleting the persisted store file (`/tmp/reserveme-store-v3.json`, `E:\tmp\reserveme-store-v3.json` on Windows, or whatever `RESERVEME_STORE_FILE` points at) and restarting.
 
 ## 16a. Deploying web + mobile API together
-
 The mobile API is **part of this Next.js app** (`/api/mobile/v1/*`), so one deployment serves both the website and the mobile app — no separate service, port or subdomain. Production checklist:
 
 1. `npm ci && npm run build`, then run `npm start` (or `next start -p 3000`) behind Apache/nginx with TLS for `https://reserveme.org`; proxy `/` (including `/api/*`) to Node.
@@ -687,6 +691,21 @@ The mobile API is **part of this Next.js app** (`/api/mobile/v1/*`), so one depl
 5. Point the mobile app at `EXPO_PUBLIC_API_ORIGIN=https://reserveme.org` (EAS builds: set it as a project env var, `mobile/.env` is not uploaded).
 
 CORS for `/api/mobile/*` is `Access-Control-Allow-Origin: *` (key-authenticated, never cookie-authenticated), so browser clients work without extra proxy rules.
+
+## 16b. WhatsApp setup (orders, wait times, marketing)
+
+Transport lives in `lib/whatsapp.server.ts`; configure it in **Admin → Settings → WhatsApp**.
+
+| Piece | Detail |
+| --- | --- |
+| Callback URL | `${origin}/api/whatsapp/webhook` — shown (and copyable) in the console. Handles Meta's `hub.challenge` handshake on `GET` and delivery receipts / inbound messages / template updates on `POST`. |
+| Transport `meta` | `POST https://graph.facebook.com/{apiVersion}/{phoneNumberId}/messages`. Needs a permanent system-user token with `whatsapp_business_messaging`, the phone-number id and (templates) the WABA id. |
+| Transport `webhook` | JSON `{ from, to, recipientName, message, category }` to `WHATSAPP_WEBHOOK_URL` / the console value (Twilio, Baileys, n8n…). |
+| Categories | `order` (booking confirmation to the customer **and** the new order to the studio), `queue` ("you are next" + average-wait updates for everyone still queued), `marketing` (broadcast), `system` (tests, receipts). Each has its own admin switch. |
+| Marketing | Meta requires a pre-approved template for business-initiated messages: set the template name + language; `{{1}}` = recipient name, `{{2}}` = subject + message. Without a template only plain text (24-hour window) is sent. |
+| Logs | Every attempt is written to `whatsappLogs` (provider, status, category, error) and mirrored to Supabase `whatsapp_logs`; the webhook updates the same log with delivery receipts. |
+
+Console/environment precedence: values saved in the console win, the `WHATSAPP_*` env vars are the fallback (`whatsappStatus.source` reports which is active).
 
 ## 17. Change-safety rules for agents
 

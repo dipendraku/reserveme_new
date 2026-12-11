@@ -260,9 +260,75 @@ export interface WhatsappLogRecord {
   recipientPhone: string;
   recipientName: string;
   message: string;
-  provider: 'whatsapp_webhook' | 'whatsapp_outbox';
+  provider: 'meta_cloud' | 'whatsapp_webhook' | 'whatsapp_outbox';
   deliveryStatus: 'sent' | 'queued_preview' | 'failed';
+  /** Booking / queue / marketing / test */
+  category?: 'order' | 'queue' | 'marketing' | 'system';
+  deliveryError?: string;
   createdAt: string;
+}
+
+/**
+ * WhatsApp delivery. Two transports are supported:
+ * - `meta`: the official WhatsApp Cloud API (graph.facebook.com). Supports text
+ *   messages inside the 24-hour window and pre-approved templates for
+ *   business-initiated messages such as marketing.
+ * - `webhook`: forwards a JSON payload to any bridge you run (Twilio, Baileys,
+ *   WATI, n8n…).
+ */
+export interface WhatsappSettings {
+  /** Master switch for every WhatsApp message. */
+  enabled: boolean;
+  provider: 'meta' | 'webhook';
+  /** Meta: WhatsApp Business phone number id (NOT the phone number). */
+  phoneNumberId: string;
+  /** Meta: WhatsApp Business Account id (used for template management). */
+  wabaId: string;
+  /** Meta: permanent system-user access token. */
+  accessToken: string;
+  /** Meta: token Meta echoes back when verifying the webhook callback. */
+  verifyToken: string;
+  /** Meta Graph API version, e.g. v21.0 */
+  apiVersion: string;
+  /** Display/origin number used in logs and generic webhooks. */
+  senderNumber: string;
+  /** Browser-facing/default country dial code used to normalise numbers. */
+  defaultDialCode: string;
+  /** Send booking/order notifications. */
+  notificationsEnabled: boolean;
+  /** Send queue position + average-wait alerts. */
+  queueAlertsEnabled: boolean;
+  /** Send marketing broadcasts (Meta requires an approved template). */
+  marketingEnabled: boolean;
+  /** Approved Meta template used for marketing broadcasts. */
+  marketingTemplateName: string;
+  marketingTemplateLang: string;
+  /** `webhook` transport endpoint. */
+  webhookUrl: string;
+}
+
+export type WhatsappConfigSource = 'custom' | 'environment' | 'none';
+
+export interface WhatsappPublicConfig {
+  enabled: boolean;
+  configured: boolean;
+  provider: 'meta' | 'webhook';
+  source: WhatsappConfigSource;
+  senderNumber: string;
+  defaultDialCode: string;
+  notificationsEnabled: boolean;
+  queueAlertsEnabled: boolean;
+  marketingEnabled: boolean;
+  marketingTemplateName: string;
+  marketingTemplateLang: string;
+  phoneNumberId: string;
+  wabaId: string;
+  apiVersion: string;
+  tokenConfigured: boolean;
+  verifyTokenConfigured: boolean;
+  webhookConfigured: boolean;
+  /** Callback URL to paste into the Meta app (or any bridge). */
+  webhookCallbackUrl: string;
 }
 
 export interface SmtpSettings {
@@ -381,6 +447,8 @@ export interface PlatformSettings {
   smsRemindersEnabled: boolean;
   whatsappEnabled: boolean;
   whatsappSenderNumber: string;
+  /** Full WhatsApp delivery configuration (Cloud API or generic webhook). */
+  whatsapp: WhatsappSettings;
   autoNotifyNextQueue: boolean;
   autoApproveProviders: boolean;
   /**
