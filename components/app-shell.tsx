@@ -6,6 +6,7 @@ import { AuthBrandBar } from '@/components/auth-brand-bar';
 import { AuthReturnRelay } from '@/components/auth-return-relay';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
+import type { MobileAppRelease } from '@/lib/types';
 
 const FULLSCREEN_ROUTES = ['/admin', '/dashboard', '/customer'];
 
@@ -32,7 +33,13 @@ function isAuthRoute(pathname: string): boolean {
  * workspace dashboards (admin, professional, customer), and trims the chrome to a
  * brand-only bar on the authentication pages (also used by the mobile webview).
  */
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  androidApp,
+}: {
+  children: React.ReactNode;
+  androidApp?: MobileAppRelease;
+}) {
   const pathname = usePathname() ?? '/';
 
   if (isFullscreenRoute(pathname)) {
@@ -59,7 +66,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <AuthReturnRelay />
       <SiteHeader />
       <main className="flex-1">{children}</main>
-      <SiteFooter />
+      <SiteFooter androidApp={androidApp} />
     </>
   );
 }

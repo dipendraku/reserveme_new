@@ -175,6 +175,19 @@ export const api = {
       body: { currentPassword, newPassword },
     }),
 
+  /** In-app verification: emails or texts a code that never leaves the app. */
+  sendVerificationCode: (channel: 'email' | 'phone' = 'email') =>
+    request<MeResponse>('/me/verification', {
+      method: 'POST',
+      body: { action: 'send_code', channel },
+    }),
+
+  confirmVerificationCode: (code: string, channel: 'email' | 'phone' = 'email') =>
+    request<MeResponse>('/me/verification', {
+      method: 'POST',
+      body: { action: 'verify_code', code, channel },
+    }),
+
   /** Multipart upload so a phone photo can become the profile picture. */
   uploadAvatar: (file: { uri: string; name: string; type: string }) => {
     const form = new FormData();

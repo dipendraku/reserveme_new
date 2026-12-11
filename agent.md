@@ -619,6 +619,7 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 | `WHATSAPP_ENABLED` | `"false"` forces WhatsApp off; when unset, filling `WHATSAPP_ACCESS_TOKEN` turns it on |
 | `WHATSAPP_WEBHOOK_URL` | Bridge endpoint used when the transport is `webhook` |
 | `RESERVEME_STORE_FILE` | Where the JSON store is persisted. Defaults to `/tmp/reserveme-store-v3.json`; on a VPS/cPanel/Docker set a durable path such as `./.data/reserveme-store.json` (relative paths resolve from the project root, the directory is created on write and gitignored) |
+| `RESERVEME_UPLOAD_DIR` | Folder where uploaded bytes live on the hosting server (profile photos → `avatars/`, showcase videos → `videos/`, Android builds → `apps/`). Defaults to `./.uploads`. The database only stores the relative file path (`avatars/abc.png`), served through `GET /api/media/<path>`; must be writable and kept across deploys |
 | `DISABLE_HMR` | `next.config.ts`: disables webpack watch when `"true"` |
 | `APP_URL` | Public site origin. Rendered as the WhatsApp callback URL in the console even when the console is opened on localhost (a `localhost`/`127.0.0.1` value is ignored in favour of the request origin); defaults to `https://reserveme.org` |
 
@@ -709,6 +710,17 @@ Transport lives in `lib/whatsapp.server.ts`; configure it in **Admin → Setting
 Console/environment precedence: a value saved in the console wins; a blank console field falls back to the matching `WHATSAPP_*` env var, so the whole transport can be configured in `.env` alone (`whatsappStatus.source` reports which is active). `WHATSAPP_ENABLED="false"` forces the feature off, while leaving it unset turns WhatsApp on as soon as `WHATSAPP_ACCESS_TOKEN` is present.
 
 Meta setup in order: paste the callback URL → enter the same verify token you put in `WHATSAPP_VERIFY_TOKEN` (or in the console) → subscribe to `messages` → add the permanent token + phone-number id → send a test message from the console.
+
+## 16c. Uploaded files and the Android build
+
+Uploads are written to the hosting server's disk, never into the JSON store: the record only keeps the relative path (`avatars/abc.png`) and everything is served through `GET /api/media/<path>` (catch-all, path-traversal safe, immutable cache except APKs).
+
+| Piece | Detail |
+| --- | --- |
+| Storage root | `RESERVEME_UPLOAD_DIR` (default `./.uploads`, gitignored). Folders: `avatars/` (profile photos), `videos/` (showcase clips), `apps/` (`reserveme.apk`). |
+| Endpoints | `POST /api/uploads` (any signed-in user; images → `avatars/`, videos → `videos/`, 5 MB / 50 MB caps), `POST /api/mobile/v1/me/avatar` (mobile profile photo), `POST|DELETE /api/dashboard/admin/mobile-app` (admin APK, 200 MB cap). |
+| Android download | The footer link points at `GET /download/android`, which streams the stored build with `Content-Disposition: attachment`. `GET /api/dashboard/admin` returns `mobileApp` (available/version/size/uploadedAt) and Admin → Settings → Mobile App uploads or removes the build. The footer only shows the button while a build exists: `app/layout.tsx` seeds it from the store and `SiteFooter` revalidates through the public `GET /api/app-release` (30 s cache) so statically rendered pages stay correct. |
+| Mobile verification | `GET|POST /api/mobile/v1/me/verification` reuses `lib/verification.server.ts`, so the app can send and confirm the same email/SMS codes as the website (`mobile/app/(auth)/verify.tsx`). Booking still reads `verification.satisfied`. |
 
 ## 17. Change-safety rules for agents
 

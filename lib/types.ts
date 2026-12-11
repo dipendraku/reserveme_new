@@ -396,6 +396,22 @@ export interface MobileAppSettings {
   apiKey: string;
   keyCreatedAt: string | null;
   keyLabel: string;
+  /** Stored Android build — the bytes live on the host, only this path is saved. */
+  apkFileName: string;
+  apkOriginalName: string;
+  apkVersion: string;
+  apkSizeBytes: number;
+  apkUploadedAt: string | null;
+}
+
+/** Public view of the Android build used by the site footer. */
+export interface MobileAppRelease {
+  available: boolean;
+  fileName: string;
+  version: string;
+  sizeBytes: number;
+  uploadedAt: string | null;
+  url: string;
 }
 
 /** Browser-safe view of the mobile access settings (key masked). */

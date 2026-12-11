@@ -1,16 +1,12 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { cookies } from 'next/headers';
+﻿import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { getStore } from '@/lib/store.server';
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
-  UPLOAD_DIR,
   VIDEO_TYPES,
-  ensureUploadDir,
+  saveUploadedFile,
 } from '@/lib/uploads.server';
 
 async function getUploader() {
@@ -19,17 +15,13 @@ async function getUploader() {
   if (!uid) return null;
   const user = getStore().users.find((candidate) => candidate.id === uid) ?? null;
   if (!user || user.suspended) return null;
-  if (user.role !== 'professional' && user.role !== 'admin') return null;
   return user;
 }
 
 export async function POST(request: Request) {
   const uploader = await getUploader();
   if (!uploader) {
-    return NextResponse.json(
-      { error: 'Sign in as a professional or administrator to upload media.' },
-      { status: 401 }
-    );
+    return NextResponse.json({ error: 'Sign in to upload media.' }, { status: 401 });
   }
 
   const form = await request.formData().catch(() => null);
@@ -61,25 +53,31 @@ export async function POST(request: Request) {
     );
   }
 
-  ensureUploadDir();
   const extension = isImage ? IMAGE_TYPES[mime] : VIDEO_TYPES[mime];
-  const fileName = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}.${extension}`;
   const buffer = Buffer.from(await file.arrayBuffer());
 
   try {
-    fs.writeFileSync(path.join(UPLOAD_DIR, fileName), buffer);
-  } catch {
-    return NextResponse.json({ error: 'The file could not be saved.' }, { status: 500 });
-  }
+    // The bytes live on the hosting server; the store only keeps `fileName`.
+    const stored = saveUploadedFile({
+      data: buffer,
+      extension,
+      folder: isImage ? 'avatars' : 'videos',
+    });
 
-  return NextResponse.json(
-    {
-      url: `/api/media/${fileName}`,
-      fileName,
-      kind: isImage ? 'image' : 'video',
-      size: buffer.length,
-      uploadedBy: uploader.id,
-    },
-    { status: 201 }
-  );
+    return NextResponse.json(
+      {
+        url: stored.url,
+        fileName: stored.relativePath,
+        kind: isImage ? 'image' : 'video',
+        size: stored.sizeBytes,
+        uploadedBy: uploader.id,
+      },
+      { status: 201 }
+    );
+  } catch {
+    return NextResponse.json(
+      { error: 'The file could not be saved on the server.' },
+      { status: 500 }
+    );
+  }
 }

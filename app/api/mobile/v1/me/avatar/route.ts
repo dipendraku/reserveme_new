@@ -1,14 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { authorizeMobileRequest } from '@/lib/mobile-auth.server';
 import { bumpStoreVersion, syncUserToSupabase } from '@/lib/store.server';
 import {
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
-  UPLOAD_DIR,
-  ensureUploadDir,
+  saveUploadedFile,
 } from '@/lib/uploads.server';
 
 /** Uploads an avatar image for the signed-in mobile user (multipart field `file`). */
@@ -38,16 +34,18 @@ export async function POST(request: Request) {
     );
   }
 
-  ensureUploadDir();
-  const fileName = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}.${extension}`;
   const buffer = Buffer.from(await file.arrayBuffer());
+  let url: string;
   try {
-    fs.writeFileSync(path.join(UPLOAD_DIR, fileName), buffer);
+    // Bytes are stored on the hosting server; only the path is saved in the DB.
+    url = saveUploadedFile({ data: buffer, extension, folder: 'avatars', prefix: 'avatar' }).url;
   } catch {
-    return NextResponse.json({ error: 'The image could not be saved.' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'The image could not be saved on the server.' },
+      { status: 500 }
+    );
   }
 
-  const url = `/api/media/${fileName}`;
   user.avatarUrl = url;
   bumpStoreVersion();
   void syncUserToSupabase(user);

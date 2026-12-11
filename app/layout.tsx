@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
+import { getMobileAppRelease } from '@/lib/mobile-app.server';
 
 const SITE_URL = 'https://reserveme.org';
 
@@ -67,6 +68,9 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Read on the server so the footer can advertise the published Android build
+  // without an extra client request on every page.
+  const androidApp = getMobileAppRelease();
   const jsonLdGraph = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -117,7 +121,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph) }}
         />
         <AppProviders>
-          <AppShell>{children}</AppShell>
+          <AppShell androidApp={androidApp}>{children}</AppShell>
         </AppProviders>
       </body>
     </html>

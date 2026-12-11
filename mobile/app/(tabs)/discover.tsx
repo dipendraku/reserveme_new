@@ -423,7 +423,7 @@ function Toggle({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.canvas },
-  listContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
+  listContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl + 28 },
   separator: { height: spacing.md },
   skeletonList: { gap: spacing.md },
   header: { gap: spacing.md, paddingBottom: spacing.md },

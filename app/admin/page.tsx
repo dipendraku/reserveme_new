@@ -66,6 +66,7 @@ import type {
   CommissionModel,
   EmailLogRecord,
   LocalAddressEntry,
+  MobileAppRelease,
   PlatformSettings,
   ProfessionalProfile,
   ProviderCommissionConfig,
@@ -120,6 +121,7 @@ interface AdminPayload {
   smtpStatus: SmtpPublicConfig;
   smsStatus: SmsPublicConfig;
   whatsappStatus: WhatsappPublicConfig;
+  mobileApp: MobileAppRelease;
   mobileStatus: {
     enabled: boolean;
     keyConfigured: boolean;
@@ -274,6 +276,10 @@ export default function AdminDashboardPage() {
   const [mobileBusy, setMobileBusy] = useState(false);
   const [mobileError, setMobileError] = useState<string | null>(null);
   const [mobileCopied, setMobileCopied] = useState<'key' | 'url' | null>(null);
+  const [apkVersion, setApkVersion] = useState('');
+  const [apkBusy, setApkBusy] = useState(false);
+  const [apkError, setApkError] = useState<string | null>(null);
+  const [apkNotice, setApkNotice] = useState<string | null>(null);
 
   // Marketing broadcast drafts
   const [marketingSubject, setMarketingSubject] = useState('');
@@ -571,6 +577,45 @@ export default function AdminDashboardPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Action failed.');
       return null;
+    }
+  };
+
+  const handleUploadAndroidBuild = async (file: File | null) => {
+    if (!file) return;
+    setApkBusy(true);
+    setApkError(null);
+    setApkNotice(null);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      if (apkVersion.trim()) body.append('version', apkVersion.trim());
+      const res = await fetch('/api/dashboard/admin/mobile-app', { method: 'POST', body });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || 'The build could not be uploaded.');
+      setApkNotice(data.message ?? 'Android build uploaded.');
+      setApkVersion('');
+      await loadData(true);
+    } catch (err) {
+      setApkError(err instanceof Error ? err.message : 'The build could not be uploaded.');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleRemoveAndroidBuild = async () => {
+    setApkBusy(true);
+    setApkError(null);
+    setApkNotice(null);
+    try {
+      const res = await fetch('/api/dashboard/admin/mobile-app', { method: 'DELETE' });
+      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || 'The build could not be removed.');
+      setApkNotice(data.message ?? 'Android build removed.');
+      await loadData(true);
+    } catch (err) {
+      setApkError(err instanceof Error ? err.message : 'The build could not be removed.');
+    } finally {
+      setApkBusy(false);
     }
   };
 
@@ -5186,6 +5231,109 @@ export default function AdminDashboardPage() {
                     <p className="mt-3 text-[11px] text-slate-500">
                       Full request/response reference: <code className="rounded bg-slate-100 px-1">mobile api Guide.md</code>.
                     </p>
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="flex items-center gap-2 text-sm font-semibold text-[#0A1628]">
+                          <Download className="size-4 text-[#0E63B0]" />
+                          <span>Android app download (website footer)</span>
+                        </h3>
+                        <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
+                          Upload the signed <code className="rounded bg-slate-100 px-1">.apk</code> and the footer
+                          shows an Android download button that serves it straight from this server.
+                          Only the file path is saved in the database.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          payload.mobileApp?.available
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {payload.mobileApp?.available ? 'Published' : 'No build'}
+                      </span>
+                    </div>
+
+                    {apkError && (
+                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        {apkError}
+                      </p>
+                    )}
+                    {apkNotice && (
+                      <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                        {apkNotice}
+                      </p>
+                    )}
+
+                    {payload.mobileApp?.available ? (
+                      <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-3">
+                        <div>
+                          <p className="text-slate-400">File</p>
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#0A1628]">
+                            {payload.mobileApp.fileName}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-slate-400">Size</p>
+                          <p className="mt-0.5 font-semibold text-[#0A1628]">
+                            {(payload.mobileApp.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-slate-400">Published</p>
+                          <p className="mt-0.5 font-semibold text-[#0A1628]">
+                            {payload.mobileApp.uploadedAt
+                              ? new Date(payload.mobileApp.uploadedAt).toLocaleString()
+                              : '—'}
+                          </p>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                      <label className="block text-xs font-semibold text-slate-600">
+                        APK file
+                        <input
+                          type="file"
+                          accept=".apk,application/vnd.android.package-archive"
+                          disabled={apkBusy}
+                          onChange={(e) => void handleUploadAndroidBuild(e.target.files?.[0] ?? null)}
+                          className="mt-1 block w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-[#0A1628] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Version label (optional)
+                        <input
+                          value={apkVersion}
+                          onChange={(e) => setApkVersion(e.target.value)}
+                          placeholder="1.0.0"
+                          className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-xs"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href="/download/android"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                      >
+                        <Download className="size-3.5" />
+                        <span>Test download</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveAndroidBuild()}
+                        disabled={apkBusy || !payload.mobileApp?.available}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 px-4 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>Remove build</span>
+                      </button>
+                      {apkBusy ? <span className="text-xs text-slate-500">Uploading…</span> : null}
+                    </div>
                   </section>
                 </div>
               )}

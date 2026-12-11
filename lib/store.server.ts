@@ -1291,6 +1291,11 @@ function createSeedStore(): ReserveStore {
       apiKey: '',
       keyCreatedAt: null,
       keyLabel: 'Mobile app',
+      apkFileName: '',
+      apkOriginalName: '',
+      apkVersion: '',
+      apkSizeBytes: 0,
+      apkUploadedAt: null,
     },
     servedCountries: DEFAULT_SERVED_COUNTRIES.map((country) => ({ ...country })),
     units: {

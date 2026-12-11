@@ -1,10 +1,14 @@
 import { Feather } from '@expo/vector-icons';
 import { Redirect, Tabs, router } from 'expo-router';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BrandSplash } from '@/components/brand-splash';
 import { useAuth } from '@/lib/auth/auth-context';
 import { colors, shadow } from '@/lib/theme';
+
+/** Height of the bar itself, excluding the device's bottom safe area. */
+const TAB_BAR_BASE_HEIGHT = Platform.OS === 'ios' ? 54 : 58;
 
 /** `tabBarIcon` hands us a ColorValue; Feather only accepts strings. */
 function iconColor(value: unknown): string {
@@ -34,6 +38,10 @@ function ScanTabButton() {
 export default function TabsLayout() {
   const { user, status } = useAuth();
   const role = user?.role ?? 'customer';
+  // Edge-to-edge Android draws under the gesture/button navigation bar, so the
+  // tab bar must reserve that inset or the labels sit under the system bar.
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 12 : 6);
 
   // Never render the signed-in shell without a session (e.g. after a restart).
   if (status === 'booting') return <BrandSplash />;
@@ -49,9 +57,9 @@ export default function TabsLayout() {
           backgroundColor: colors.card,
           borderTopColor: colors.border,
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 88 : 64,
+          height: TAB_BAR_BASE_HEIGHT + bottomInset,
           paddingTop: 6,
-          paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+          paddingBottom: bottomInset,
           overflow: 'visible',
         },
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },

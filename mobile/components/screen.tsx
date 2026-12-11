@@ -68,5 +68,6 @@ export function Screen({
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   padded: { paddingHorizontal: spacing.lg },
-  scrollContent: { paddingBottom: spacing.xxxl, gap: spacing.md },
+  // Extra clearance keeps the last row above the raised center tab button.
+  scrollContent: { paddingBottom: spacing.xxxl + 24, gap: spacing.md },
 });
