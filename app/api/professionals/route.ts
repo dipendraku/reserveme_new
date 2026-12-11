@@ -120,6 +120,10 @@ export async function GET(request: Request) {
       distanceUnit,
       localAddresses: store.settings.localAddresses,
       defaultCurrency: store.settings.defaultCurrency,
+      servedCountries: store.settings.servedCountries.map((country) => ({
+        code: country.code,
+        name: country.name,
+      })),
       mapEnabled: store.settings.mapEnabled !== false,
       total: items.length,
       meta: {

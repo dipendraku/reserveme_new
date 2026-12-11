@@ -138,6 +138,24 @@ export function getDefaultServedCountry(): ServedCountry | null {
 }
 
 /**
+ * Currencies a studio may bill in: every served market plus the platform's
+ * supported/default codes. Keeps the provider dashboard picker in sync with the
+ * admin's country catalogue.
+ */
+export function getProviderCurrencyOptions(): string[] {
+  const settings = getStore().settings;
+  const codes = new Set<string>();
+  for (const country of settings.servedCountries ?? []) {
+    if (country?.enabled !== false && country?.currency) codes.add(country.currency.toUpperCase());
+  }
+  for (const code of settings.supportedCurrencies ?? []) {
+    if (code) codes.add(code.toUpperCase());
+  }
+  if (settings.defaultCurrency) codes.add(settings.defaultCurrency.toUpperCase());
+  return [...codes].sort();
+}
+
+/**
  * Country → pricing algorithm.
  * Resolves the currency, tax rate and flat platform fee for a market,
  * falling back to global platform settings when the country is unknown.

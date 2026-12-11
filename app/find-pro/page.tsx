@@ -15,8 +15,9 @@ import {
   Star,
 } from 'lucide-react';
 import { FindProMap } from '@/components/find-pro-map';
+import { useAppSession } from '@/components/app-providers';
 import { fastFetch } from '@/lib/api-client';
-import { formatMoney } from '@/lib/format';
+import { formatPriceForViewer, resolvePriceView } from '@/lib/currency';
 import type { LocalAddressEntry, ProfessionalProfile } from '@/lib/types';
 
 function FindProContent() {
@@ -35,6 +36,9 @@ function FindProContent() {
   const [sortBy, setSortBy] = useState<'rating' | 'distance' | 'price_asc'>('rating');
   const [viewMode, setViewMode] = useState<'split' | 'list'>('split');
   const [mapEnabled, setMapEnabled] = useState(true);
+  const [defaultCurrency, setDefaultCurrency] = useState('USD');
+  const [servedCountries, setServedCountries] = useState<Array<{ code: string; name: string }>>([]);
+  const { user } = useAppSession();
 
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -126,12 +130,16 @@ function FindProContent() {
       localAddresses?: LocalAddressEntry[];
       distanceUnit?: 'km' | 'mi';
       mapEnabled?: boolean;
+      defaultCurrency?: string;
+      servedCountries?: Array<{ code: string; name: string }>;
     }>(requestUrl, { signal: controller.signal })
       .then(({ data }) => {
         setError(null);
         setProfessionals(data.professionals ?? []);
         if (Array.isArray(data.categories)) setCategories(data.categories);
         if (Array.isArray(data.localAddresses)) setLocalAddresses(data.localAddresses);
+        if (data.defaultCurrency) setDefaultCurrency(data.defaultCurrency);
+        if (Array.isArray(data.servedCountries)) setServedCountries(data.servedCountries);
         if (data.distanceUnit === 'km' || data.distanceUnit === 'mi') {
           setDistanceUnit(data.distanceUnit);
         }
@@ -460,7 +468,18 @@ function FindProContent() {
                             {pro.businessName}
                           </h2>
                           <span className="shrink-0 font-mono text-xs font-semibold text-[#0E63B0] tabular-nums">
-                            {formatMoney(pro.startingPriceCents, pro.currency || 'USD')}+
+                            {formatPriceForViewer(
+                              pro.startingPriceCents,
+                              resolvePriceView({
+                                providerCountry: pro.country,
+                                providerCurrency: pro.currency,
+                                viewerCountry: user?.countryCode,
+                                viewerCurrency: user?.currency,
+                                platformCurrency: defaultCurrency,
+                                servedCountries,
+                              })
+                            )}
+                            +
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-slate-500">

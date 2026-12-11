@@ -17,7 +17,8 @@ import {
   UserRound,
 } from 'lucide-react';
 import { fastFetch, prefetchUrl } from '@/lib/api-client';
-import { formatMoney } from '@/lib/format';
+import { formatPriceForViewer, resolvePriceView } from '@/lib/currency';
+import { useAppSession } from '@/components/app-providers';
 import type { ProfessionalProfile, UserRole } from '@/lib/types';
 
 const PROOF_STRIP = [
@@ -100,11 +101,18 @@ const OUTCOMES = [
 export function HomeShowcase({
   initialProfessionals,
   defaultCurrency = 'USD',
+  servedCountries,
+  viewerCountry = null,
+  viewerCurrency = null,
 }: {
   initialProfessionals: ProfessionalProfile[];
   defaultCurrency?: string;
+  servedCountries?: Array<{ code: string; name: string }>;
+  viewerCountry?: string | null;
+  viewerCurrency?: string | null;
 }) {
   const router = useRouter();
+  const { user } = useAppSession();
   const [searchQuery, setSearchQuery] = useState('');
   const [professionals, setProfessionals] = useState<ProfessionalProfile[]>(initialProfessionals);
   const [activeWorkspace, setActiveWorkspace] = useState<UserRole>('professional');
@@ -368,7 +376,18 @@ export function HomeShowcase({
                 <div className="mt-5 border-t border-slate-100 pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                     <span>
-                      From {formatMoney(pro.startingPriceCents, pro.currency || defaultCurrency)}
+                      From{' '}
+                      {formatPriceForViewer(
+                        pro.startingPriceCents,
+                        resolvePriceView({
+                          providerCountry: pro.country,
+                          providerCurrency: pro.currency,
+                          viewerCountry: viewerCountry ?? user?.countryCode,
+                          viewerCurrency: viewerCurrency ?? user?.currency,
+                          platformCurrency: defaultCurrency,
+                          servedCountries,
+                        })
+                      )}
                     </span>
                     <span className="inline-flex items-center gap-1 font-medium text-[#0A1628]">
                       <Clock className="size-3 text-[#0E63B0]" />

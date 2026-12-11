@@ -24,7 +24,7 @@ import { WorkspaceShell, type WorkspaceNavItem } from '@/components/dashboard/wo
 import { AccountSecurity } from '@/components/security/account-security';
 import { fastFetch, mutateApi } from '@/lib/api-client';
 import { makeMoneyFormatter } from '@/lib/currency';
-import { formatDateLabel, formatTime12h } from '@/lib/format';
+import { formatMoney as formatAmount, formatDateLabel, formatTime12h } from '@/lib/format';
 import type {
   BookingRecord,
   ProfessionalProfile,
@@ -627,8 +627,8 @@ export default function CustomerDashboardPage() {
                                 {bk.paymentMethod.replace('_', ' ')} ({bk.paymentStatus})
                               </p>
                               <p className="font-mono text-[11px] text-slate-500">
-                                Fee: {formatMoney(bk.platformFeeCents ?? 0, curr)} · Tax:{' '}
-                                {formatMoney(bk.taxCents ?? 0, curr)}
+                                Fee: {formatAmount(bk.platformFeeCents ?? 0, curr)} · Tax:{' '}
+                                {formatAmount(bk.taxCents ?? 0, curr)}
                               </p>
                             </td>
                             <td className="px-5 py-3.5 text-xs font-semibold capitalize">
@@ -645,7 +645,7 @@ export default function CustomerDashboardPage() {
                               </span>
                             </td>
                             <td className="px-5 py-3.5 text-right font-mono text-xs font-semibold text-[#0A1628] tabular-nums">
-                              {formatMoney(bk.priceCents, curr)}
+                              {formatAmount(bk.priceCents, curr)}
                             </td>
                             <td className="px-5 py-3.5 text-right">
                               <div className="inline-flex items-center gap-2">

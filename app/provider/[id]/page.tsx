@@ -5,7 +5,8 @@ import { Calendar, Clock, Globe, Images, MapPin, MessageCircle, Navigation, Phon
 import { ProviderSharePanel } from '@/components/provider-share-panel';
 import { ShareProviderButton } from '@/components/share-provider';
 import { googleMapsDirectionsUrl, providerContactLinks } from '@/lib/contact-links';
-import { formatDuration, formatMoney } from '@/lib/format';
+import { formatPriceForViewer, resolvePriceView } from '@/lib/currency';
+import { formatDuration } from '@/lib/format';
 import { getStore } from '@/lib/store.server';
 import { isCustomerVerified } from '@/lib/verification.server';
 
@@ -83,7 +84,6 @@ export default async function ProviderProfilePage({
     ratingBreakdown[rounded] += 1;
   }
 
-  const currency = provider.currency || 'USD';
   const gallery = Array.isArray(provider.galleryImages) ? provider.galleryImages : [];
   const videos = Array.isArray(provider.videos) ? provider.videos.filter(Boolean) : [];
   const mapEnabled = store.settings.mapEnabled !== false;
@@ -99,6 +99,16 @@ export default async function ProviderProfilePage({
   const cookieStore = await cookies();
   const uid = cookieStore.get('reserveme_uid')?.value ?? null;
   const sessionUser = uid ? store.users.find((u) => u.id === uid) ?? null : null;
+  // Local customers see the studio rate untouched; international customers also
+  // get a converted estimate in their own currency.
+  const priceView = resolvePriceView({
+    providerCountry: provider.country,
+    providerCurrency: provider.currency,
+    viewerCountry: sessionUser?.countryCode,
+    viewerCurrency: sessionUser?.currency,
+    platformCurrency: store.settings.defaultCurrency,
+    servedCountries: store.settings.servedCountries,
+  });
   const verificationMode = store.settings.customerVerificationMode ?? 'both';
   const bookingHrefFor = (serviceId?: string) => {
     const path = `/book?provider=${encodeURIComponent(provider.id)}${
@@ -435,7 +445,7 @@ export default async function ProviderProfilePage({
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#0A1628]">
-              Services &amp; Pricing ({currency})
+              Services &amp; Pricing ({priceView.currency})
             </h2>
             <span className="text-xs text-slate-500">
               Accepted: {provider.paymentMethods.map((m) => m.replace('_', ' ')).join(', ')}
@@ -458,7 +468,7 @@ export default async function ProviderProfilePage({
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
-                    {formatMoney(srv.priceCents, currency)}
+                    {formatPriceForViewer(srv.priceCents, priceView)}
                   </span>
                   {provider.bookingEnabled && (
                     <Link

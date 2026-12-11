@@ -71,8 +71,10 @@ interface ProfessionalPayload {
   servedCountries: ServedCountry[];
   mapEnabled: boolean;
   maxVideos: number;
-  /** Platform default currency — every dashboard figure is shown in this currency. */
+  /** Platform default currency, used only before the studio picks its own. */
   defaultCurrency: string;
+  /** Currencies the studio may bill in (served markets + platform codes). */
+  supportedCurrencies: string[];
   pricingConfig: {
     taxPercent: number;
     defaultPlatformFeeCents: number;
@@ -163,6 +165,7 @@ export default function ProfessionalDashboardPage() {
   const [bizLat, setBizLat] = useState('');
   const [bizLng, setBizLng] = useState('');
   const [bizTaxEnabled, setBizTaxEnabled] = useState(true);
+  const [bizCurrency, setBizCurrency] = useState('USD');
   const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
   const [bizDescription, setBizDescription] = useState('');
@@ -188,6 +191,7 @@ export default function ProfessionalDashboardPage() {
     setBizLat(String(data.provider.latitude));
     setBizLng(String(data.provider.longitude));
     setBizTaxEnabled(data.provider.taxEnabled !== false);
+    setBizCurrency(data.provider.currency || data.defaultCurrency || 'USD');
     if (data.provider.paymentMethods?.length > 0) {
       setCheckoutMethod((prev) =>
         data.provider.paymentMethods.includes(prev) ? prev : data.provider.paymentMethods[0]
@@ -328,9 +332,9 @@ export default function ProfessionalDashboardPage() {
   };
 
   const currency = payload?.provider.currency || 'USD';
-  // Every money figure on the dashboard is rendered in the platform default
-  // currency; amounts stored in a provider currency are converted first.
-  const displayCurrency = payload?.defaultCurrency || 'USD';
+  // The studio's own currency drives every figure: service rates, POS bills and
+  // invoices are shown exactly as the provider entered them (no conversion).
+  const displayCurrency = currency;
   const formatMoney = useMemo(() => makeMoneyFormatter(displayCurrency), [displayCurrency]);
   const navItems: WorkspaceNavItem[] = [
     { id: 'overview', label: 'Cockpit Overview', icon: LayoutDashboard },
@@ -931,7 +935,7 @@ export default function ProfessionalDashboardPage() {
                     </p>
                   </div>
                   <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-[#0A1628]">
-                    Charged in {currency} · shown in {displayCurrency}
+                    Billed in {currency} · rate as entered
                   </span>
                 </div>
 
@@ -1862,6 +1866,7 @@ export default function ProfessionalDashboardPage() {
                       latitude: Number(bizLat),
                       longitude: Number(bizLng),
                       taxEnabled: bizTaxEnabled,
+                      currency: bizCurrency,
                     },
                     'Business profile & live GPS map pin updated.'
                   );
@@ -2132,6 +2137,30 @@ export default function ProfessionalDashboardPage() {
                       />
                     </div>
                   </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <label className="block text-[11px] font-semibold text-slate-500">
+                    Default billing currency
+                  </label>
+                  <select
+                    value={bizCurrency}
+                    onChange={(e) => setBizCurrency(e.target.value)}
+                    className="mt-1 h-9 w-full max-w-[12rem] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold"
+                  >
+                    {(payload?.supportedCurrencies?.length
+                      ? payload.supportedCurrencies
+                      : [bizCurrency, payload?.defaultCurrency || 'USD']
+                    ).map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    Service rates, POS bills and invoices stay in this currency exactly as you enter
+                    them. Only international customers see a converted estimate.
+                  </p>
                 </div>
 
                 <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">

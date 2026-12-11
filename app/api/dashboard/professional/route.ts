@@ -13,6 +13,7 @@ import {
   getCommissionConfig,
   getCommissionTotals,
   getProviderCommissionCharges,
+  getProviderCurrencyOptions,
   getProviderCrmClients,
   getServedCountries,
   getStore,
@@ -109,6 +110,7 @@ export async function GET() {
       mapEnabled: store.settings.mapEnabled !== false,
       maxVideos: MAX_PROVIDER_VIDEOS,
       defaultCurrency: store.settings.defaultCurrency,
+      supportedCurrencies: getProviderCurrencyOptions(),
       pricingConfig: {
         taxPercent: provider.taxEnabled === false ? 0 : store.settings.taxPercent,
         taxEnabled: provider.taxEnabled !== false,
@@ -183,6 +185,7 @@ export async function POST(request: Request) {
     latitude?: number;
     longitude?: number;
     taxEnabled?: boolean;
+    currency?: string;
     paymentMethods?: string[];
     chargeIds?: string[];
     paymentReference?: string;
@@ -648,6 +651,23 @@ export async function POST(request: Request) {
     }
     if (typeof body.taxEnabled === 'boolean') {
       provider.taxEnabled = body.taxEnabled;
+    }
+    // The studio bills in its own currency; changing it never re-prices history.
+    if (body.currency !== undefined) {
+      const code = body.currency.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(code)) {
+        return NextResponse.json(
+          { error: 'Currency must be a 3-letter ISO code (e.g. INR, NPR, USD).' },
+          { status: 400 }
+        );
+      }
+      if (!getProviderCurrencyOptions().includes(code)) {
+        return NextResponse.json(
+          { error: 'Choose a currency the platform currently supports.' },
+          { status: 400 }
+        );
+      }
+      provider.currency = code;
     }
     bumpStoreVersion();
     void syncProfessionalToSupabase(provider);

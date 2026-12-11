@@ -722,6 +722,14 @@ Uploads are written to the hosting server's disk, never into the JSON store: the
 | Android download | The footer link points at `GET /download/android`, which streams the stored build with `Content-Disposition: attachment`. `GET /api/dashboard/admin` returns `mobileApp` (available/version/size/uploadedAt) and Admin → Settings → Mobile App uploads or removes the build. The footer only shows the button while a build exists: `app/layout.tsx` seeds it from the store and `SiteFooter` revalidates through the public `GET /api/app-release` (30 s cache) so statically rendered pages stay correct. |
 | Mobile verification | `GET|POST /api/mobile/v1/me/verification` reuses `lib/verification.server.ts`, so the app can send and confirm the same email/SMS codes as the website (`mobile/app/(auth)/verify.tsx`). Booking still reads `verification.satisfied`. |
 
+## 16d. Currency & price display
+
+- Every service rate, POS line, invoice and commission amount is stored as **cents in the studio's own currency** (`ProfessionalProfile.currency`). Changing the currency in a provider profile never re-prices stored amounts.
+- The provider dashboard formats in `provider.currency` (`makeMoneyFormatter(providerCurrency)`), so a `9000` rate shows as `₹90` exactly as entered — it is never converted to the platform default.
+- Customer-facing prices (`/`, `/find-pro`, `/provider/[id]`) use `resolvePriceView()` from `lib/currency.ts`: same country (profile country name vs `user.countryCode`, normalised through the served-country catalogue and an alias map) → the studio rate untouched; international viewer → the studio rate is converted into the viewer's currency and shown as `NPR 144.20 (≈ ₹90)`. Guests have no country, so they always see the studio rate.
+- Booking records keep `currency`; the customer dashboard shows each booking in that currency (`formatAmount`) while the wallet and platform aggregates stay in the platform currency.
+- The provider picks its billing currency in **Dashboard → Profile → Default billing currency** (`update_profile` action, validated against served markets + `supportedCurrencies`).
+
 ## 17. Change-safety rules for agents
 
 - Keep the cents-integer money model; never introduce floats for money math.
