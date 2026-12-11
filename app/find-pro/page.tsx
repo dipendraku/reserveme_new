@@ -530,7 +530,7 @@ function FindProContent() {
             )}
           </div>
 
-          {/* Google Maps viewport (hidden when the admin disables map features) */}
+          {/* Live OpenStreetMap viewport (hidden when the admin disables map features) */}
           {mapEnabled && viewMode === 'split' && (
             <div className="relative h-[540px] lg:h-[620px]">
               <FindProMap

@@ -81,6 +81,13 @@ export function ProviderCard({ provider, onPress }: ProviderCardProps) {
           <View style={[styles.accentDot, { backgroundColor: accent }]} />
         </View>
       </View>
+
+      {/* Inside the card's Pressable, so a tap opens the provider profile. */}
+      <View style={styles.profileLink}>
+        <Feather name="user" size={13} color={colors.blue} />
+        <Text style={styles.profileLinkLabel}>View Profile</Text>
+        <Feather name="chevron-right" size={14} color={colors.blue} />
+      </View>
     </Pressable>
   );
 }
@@ -112,4 +119,16 @@ const styles = StyleSheet.create({
   priceMeta: { ...typography.micro, color: colors.muted, fontWeight: '500' },
   footerRight: { alignItems: 'flex-end', gap: 6 },
   accentDot: { width: 8, height: 8, borderRadius: 4 },
+  profileLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#0E63B033',
+    backgroundColor: '#0E63B00F',
+  },
+  profileLinkLabel: { ...typography.micro, color: colors.blue, fontWeight: '700', letterSpacing: 0.3 },
 });

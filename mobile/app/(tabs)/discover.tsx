@@ -388,6 +388,10 @@ function FeaturedCard({
         </Text>
         <Text style={styles.featuredWait}>~{provider.averageWaitMinutes} min</Text>
       </View>
+      <View style={styles.featuredProfile}>
+        <Text style={styles.featuredProfileLabel}>View Profile</Text>
+        <Feather name="chevron-right" size={12} color={colors.blue} />
+      </View>
     </Pressable>
   );
 }
@@ -585,6 +589,19 @@ const styles = StyleSheet.create({
   },
   featuredPrice: { ...typography.label, fontSize: 13, color: colors.navy },
   featuredWait: { ...typography.micro, color: colors.muted, fontWeight: '500' },
+  featuredProfile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    marginTop: 4,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: '#0E63B033',
+    backgroundColor: '#0E63B00F',
+  },
+  featuredProfileLabel: { ...typography.micro, color: colors.blue, fontWeight: '700' },
 
   sectionRow: {
     flexDirection: 'row',

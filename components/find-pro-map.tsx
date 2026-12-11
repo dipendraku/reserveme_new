@@ -1,8 +1,9 @@
-'use client';
+﻿'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { APIProvider, AdvancedMarker, Map, useMap } from '@vis.gl/react-google-maps';
+import type * as Leaflet from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { Calendar, MapPin, ShieldCheck, Star, Users } from 'lucide-react';
 import type { ProfessionalProfile } from '@/lib/types';
 
@@ -17,17 +18,13 @@ export interface FindProMapProps {
   onHoverProvider: (id: string | null) => void;
 }
 
-const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
-/** AdvancedMarkerElement requires a Map ID; DEMO_MAP_ID is Google's documented test value. */
-const GOOGLE_MAPS_MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
+/** Free OpenStreetMap raster tiles - no API key, no billing account. */
+const TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 const DEFAULT_CENTER = { lat: 27.7172, lng: 85.324 };
-
-declare global {
-  interface Window {
-    /** Called by the Maps JavaScript API when the key is rejected (billing/authorization). */
-    gm_authFailure?: () => void;
-  }
-}
+const PIN_WIDTH = 168;
+const PIN_HEIGHT = 40;
 
 interface Coordinates {
   lat: number;
@@ -39,17 +36,31 @@ function coordinatesOf(provider: ProfessionalProfile): Coordinates | null {
   return { lat: provider.latitude, lng: provider.longitude };
 }
 
-/** Pans to the selected professional without hijacking the user's own panning. */
-function MapCamera({ focus }: { focus: { position: Coordinates; zoom: number } | null }) {
-  const map = useMap();
+function escapeHtml(value: string): string {
+  const entities: Record<string, string> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  };
+  return (value ?? '').replace(/[&<>"']/g, (char) => entities[char] ?? char);
+}
 
-  useEffect(() => {
-    if (!map || !focus) return;
-    map.panTo(focus.position);
-    map.setZoom(focus.zoom);
-  }, [map, focus]);
+function pinHtml(provider: ProfessionalProfile): string {
+  const dot = provider.bookingEnabled ? '#10B981' : '#FB7185';
+  return `
+    <div style="display:flex;justify-content:center;width:${PIN_WIDTH}px;">
+      <button type="button" style="display:inline-flex;align-items:center;gap:6px;max-width:${PIN_WIDTH}px;padding:4px 10px 4px 4px;border-radius:999px;background:#fff;border:2px solid #fff;box-shadow:0 6px 16px rgba(10,22,40,.2);cursor:pointer;transform:scale(1);transition:transform .15s ease,border-color .15s ease;font-family:inherit;">
+        <img src="${escapeHtml(provider.avatarUrl)}" alt="" style="width:28px;height:28px;border-radius:999px;object-fit:cover;flex:0 0 auto;background:#E2E8F0;" />
+        <span style="max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;line-height:1.2;color:#0A1628;">${escapeHtml(provider.businessName)}</span>
+        <span style="width:8px;height:8px;border-radius:999px;background:${dot};flex:0 0 auto;"></span>
+      </button>
+    </div>`;
+}
 
-  return null;
+function userDotHtml(): string {
+  return '<div style="display:flex;align-items:center;justify-content:center;width:20px;height:20px;"><span style="width:16px;height:16px;border-radius:999px;background:#0E63B0;border:2px solid #fff;box-shadow:0 0 0 5px rgba(14,99,176,.25);"></span></div>';
 }
 
 export function FindProMap({
@@ -63,49 +74,170 @@ export function FindProMap({
   onHoverProvider,
 }: FindProMapProps) {
   const [internalVerifiedOnly, setInternalVerifiedOnly] = useState(false);
-  const [mapsUnavailable, setMapsUnavailable] = useState(false);
   const isVerifiedOnly = verifiedOnly ?? internalVerifiedOnly;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<Leaflet.Map | null>(null);
+  const layerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const markersRef = useRef<Map<string, Leaflet.Marker>>(new Map());
+  const userMarkerRef = useRef<Leaflet.Marker | null>(null);
+  const handlersRef = useRef({ onSelectProvider, onHoverProvider });
+  handlersRef.current = { onSelectProvider, onHoverProvider };
+  const [ready, setReady] = useState(false);
+
   const visibleProviders = useMemo(
     () => (isVerifiedOnly ? providers.filter((provider) => provider.verified) : providers),
     [providers, isVerifiedOnly]
   );
   const selectedProvider =
     visibleProviders.find((provider) => provider.id === selectedProviderId) ?? null;
-  const center = selectedProvider ?? visibleProviders[0];
-  const resolvedCenter: Coordinates =
-    (center ? coordinatesOf(center) : null) ?? userLocation ?? DEFAULT_CENTER;
 
-  const cameraFocus = useMemo<{ position: Coordinates; zoom: number } | null>(() => {
-    const target = selectedProvider ?? visibleProviders[0];
-    const position = target ? coordinatesOf(target) : null;
-    if (!position) return null;
-    // Recenter when the list finishes loading and when a professional is picked.
-    return { position, zoom: selectedProvider ? 15 : 12 };
-  }, [selectedProvider, visibleProviders]);
-
-  // Google calls gm_authFailure when the key is rejected, but a billing-blocked
-  // key only shows an in-map notice. Probe the key on the server as well so the
-  // page can fall back to OpenStreetMap instead of rendering a broken map.
+  // Mount the map once; Leaflet is imported lazily so it never runs during SSR.
   useEffect(() => {
-    window.gm_authFailure = () => setMapsUnavailable(true);
+    let cancelled = false;
+    void (async () => {
+      const L = (await import('leaflet')).default;
+      if (cancelled || !containerRef.current || mapRef.current) return;
+      const map = L.map(containerRef.current, {
+        center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng],
+        zoom: 12,
+        zoomControl: true,
+        scrollWheelZoom: true,
+      });
+      L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTRIBUTION }).addTo(map);
+      layerRef.current = L.layerGroup().addTo(map);
+      mapRef.current = map;
+      setReady(true);
+    })();
+
     return () => {
-      delete window.gm_authFailure;
+      cancelled = true;
+      markersRef.current.clear();
+      userMarkerRef.current = null;
+      mapRef.current?.remove();
+      mapRef.current = null;
+      layerRef.current = null;
     };
   }, []);
 
+  // Keep the canvas sized to its container (sidebar/layout changes, window resizes).
   useEffect(() => {
-    if (!GOOGLE_MAPS_API_KEY) return;
-    let active = true;
-    fetch('/api/maps/status', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { enabled?: boolean } | null) => {
-        if (active && data && data.enabled === false) setMapsUnavailable(true);
-      })
-      .catch(() => undefined);
+    const container = containerRef.current;
+    if (!ready || !container || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => mapRef.current?.invalidateSize());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      const L = (await import('leaflet')).default;
+      const layer = layerRef.current;
+      if (cancelled || !layer) return;
+
+      layer.clearLayers();
+      markersRef.current.clear();
+
+      for (const provider of visibleProviders) {
+        const position = coordinatesOf(provider);
+        if (!position) continue;
+        const icon = L.divIcon({
+          html: pinHtml(provider),
+          className: 'reserveme-map-pin',
+          iconSize: [PIN_WIDTH, PIN_HEIGHT],
+          iconAnchor: [PIN_WIDTH / 2, PIN_HEIGHT / 2],
+        });
+        const marker = L.marker([position.lat, position.lng], {
+          icon,
+          keyboard: false,
+          title: `${provider.businessName} · ${provider.bookingEnabled ? 'Available' : 'Bookings paused'}`,
+        }).addTo(layer);
+        marker.on('click', () => handlersRef.current.onSelectProvider(provider));
+        marker.on('mouseover', () => handlersRef.current.onHoverProvider(provider.id));
+        marker.on('mouseout', () => handlersRef.current.onHoverProvider(null));
+        markersRef.current.set(provider.id, marker);
+      }
+    })();
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, []);
+  }, [ready, visibleProviders]);
+
+  // Highlight the selected / hovered pin without rebuilding markers (no hover flicker).
+  useEffect(() => {
+    markersRef.current.forEach((marker, id) => {
+      const button = marker.getElement()?.querySelector('button') as HTMLElement | null;
+      if (!button) return;
+      const isSelected = id === selectedProviderId;
+      const isHovered = id === hoveredProviderId;
+      button.style.transform = isSelected ? 'scale(1.1)' : isHovered ? 'scale(1.05)' : 'scale(1)';
+      button.style.borderColor = isSelected || isHovered ? '#0E63B0' : '#FFFFFF';
+      marker.setZIndexOffset(isSelected ? 1000 : isHovered ? 500 : 0);
+    });
+  }, [selectedProviderId, hoveredProviderId, ready, visibleProviders]);
+
+  // Camera: focus the picked professional, otherwise frame everyone in view.
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      const L = (await import('leaflet')).default;
+      const map = mapRef.current;
+      if (cancelled || !map) return;
+
+      const focus = selectedProvider ? coordinatesOf(selectedProvider) : null;
+      if (focus) {
+        map.setView([focus.lat, focus.lng], 15, { animate: true });
+        return;
+      }
+
+      const points = visibleProviders
+        .map(coordinatesOf)
+        .filter((point): point is Coordinates => point !== null);
+      if (points.length === 0) return;
+      if (points.length === 1) {
+        map.setView([points[0].lat, points[0].lng], 14, { animate: true });
+        return;
+      }
+      map.fitBounds(
+        L.latLngBounds(points.map((point) => [point.lat, point.lng] as [number, number])),
+        { padding: [48, 48], maxZoom: 15, animate: true }
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, selectedProvider, visibleProviders]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      const L = (await import('leaflet')).default;
+      const layer = layerRef.current;
+      if (cancelled || !layer) return;
+      if (userMarkerRef.current) {
+        userMarkerRef.current.remove();
+        userMarkerRef.current = null;
+      }
+      if (!userLocation) return;
+      userMarkerRef.current = L.marker([userLocation.lat, userLocation.lng], {
+        icon: L.divIcon({
+          html: userDotHtml(),
+          className: 'reserveme-map-pin',
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+        }),
+        interactive: false,
+        keyboard: false,
+        zIndexOffset: 400,
+      }).addTo(layer);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, userLocation]);
 
   const toggleVerified = (nextValue: boolean) => {
     if (verifiedOnly === undefined) setInternalVerifiedOnly(nextValue);
@@ -117,91 +249,14 @@ export function FindProMap({
 
   return (
     <div className="relative h-full min-h-[500px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
-      {GOOGLE_MAPS_API_KEY && !mapsUnavailable ? (
-        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} onError={() => setMapsUnavailable(true)}>
-          <Map
-            mapId={GOOGLE_MAPS_MAP_ID}
-            defaultCenter={resolvedCenter}
-            defaultZoom={13}
-            gestureHandling="greedy"
-            streetViewControl={false}
-            mapTypeControl={false}
-            className="absolute inset-0 h-full w-full"
-            style={{ width: '100%', height: '100%' }}
-          >
-            <MapCamera focus={cameraFocus} />
+      <div ref={containerRef} className="absolute inset-0 z-0 h-full w-full" aria-label="Specialists map" />
 
-            {userLocation && (
-              <AdvancedMarker position={userLocation} title="Your location">
-                <div className="size-4 rounded-full border-2 border-white bg-[#0E63B0] shadow-md ring-4 ring-[#0E63B0]/25" />
-              </AdvancedMarker>
-            )}
-
-            {visibleProviders.map((provider) => {
-              const position = coordinatesOf(provider);
-              if (!position) return null;
-              const isSelected = provider.id === selectedProviderId;
-              const isHovered = provider.id === hoveredProviderId;
-              return (
-                <AdvancedMarker
-                  key={provider.id}
-                  position={position}
-                  title={`${provider.businessName} · ${provider.bookingEnabled ? 'Available' : 'Bookings paused'}`}
-                  onClick={() => onSelectProvider(provider)}
-                  zIndex={isSelected ? 3 : isHovered ? 2 : 1}
-                >
-                  <button
-                    type="button"
-                    onMouseEnter={() => onHoverProvider(provider.id)}
-                    onMouseLeave={() => onHoverProvider(null)}
-                    onFocus={() => onHoverProvider(provider.id)}
-                    onBlur={() => onHoverProvider(null)}
-                    aria-label={`Select ${provider.businessName}`}
-                    className={`flex items-center gap-1.5 rounded-full border-2 bg-white py-1 pl-1 pr-2 shadow-lg transition-transform ${
-                      isSelected
-                        ? 'scale-110 border-[#0E63B0]'
-                        : isHovered
-                          ? 'scale-105 border-[#0E63B0]'
-                          : 'border-white'
-                    }`}
-                  >
-                    <img
-                      src={provider.avatarUrl}
-                      alt=""
-                      className="size-7 rounded-full object-cover"
-                    />
-                    <span className="max-w-28 truncate text-[11px] font-semibold text-[#0A1628]">
-                      {provider.businessName}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`size-2 shrink-0 rounded-full ${
-                        provider.bookingEnabled ? 'bg-emerald-500' : 'bg-rose-400'
-                      }`}
-                    />
-                  </button>
-                </AdvancedMarker>
-              );
-            })}
-          </Map>
-        </APIProvider>
-      ) : (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50 p-8 text-center">
-          <MapPin className="size-6 text-[#0E63B0]" />
-          <p className="text-sm font-semibold text-[#0A1628]">Google Maps is unavailable</p>
-          <p className="max-w-sm text-xs text-slate-500">
-            {mapsUnavailable
-              ? 'The configured Google Maps key was rejected (billing or key restrictions). Enable billing for the Maps JavaScript API key, or contact the administrator.'
-              : 'Add NEXT_PUBLIC_GOOGLE_MAPS_API_KEY to .env and restart the server to show the interactive specialists map.'}
-          </p>
-          <p className="max-w-sm text-[11px] text-slate-400">
-            Search, filters and the directory list keep working without the map.
-          </p>
-        </div>
-      )}
-
-      <div className="absolute inset-x-0 top-3 z-10 flex justify-center px-3">
-        <div role="group" aria-label="Filter professionals by verification" className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-lg">
+      <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3">
+        <div
+          role="group"
+          aria-label="Filter professionals by verification"
+          className="pointer-events-auto inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-lg"
+        >
           <button type="button" aria-pressed={!isVerifiedOnly} onClick={() => toggleVerified(false)} className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold ${!isVerifiedOnly ? 'bg-[#0A1628] text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
             <Users className="size-3.5" /> All ({providers.length})
           </button>
@@ -212,7 +267,7 @@ export function FindProMap({
       </div>
 
       {visibleProviders.length > 0 && (
-        <div className="absolute bottom-3 left-3 right-3 z-10 flex max-h-40 gap-2 overflow-x-auto pb-1">
+        <div className="absolute bottom-8 left-3 right-3 z-10 flex max-h-40 gap-2 overflow-x-auto pb-1">
           {visibleProviders.slice(0, 8).map((provider) => (
             <button
               key={provider.id}

@@ -318,15 +318,26 @@ export function HomeShowcase({
               >
                 <div>
                   <div className="flex items-start gap-4">
-                    <img
-                      src={pro.avatarUrl}
-                      alt={pro.name}
-                      referrerPolicy="no-referrer"
-                      className="size-14 shrink-0 rounded-xl object-cover border border-slate-200"
-                    />
+                    <Link
+                      href={`/provider/${pro.id}`}
+                      aria-label={`View ${pro.businessName} profile`}
+                      className="shrink-0"
+                    >
+                      <img
+                        src={pro.avatarUrl}
+                        alt={pro.name}
+                        referrerPolicy="no-referrer"
+                        className="size-14 rounded-xl border border-slate-200 object-cover"
+                      />
+                    </Link>
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-base font-semibold text-[#0A1628]">
-                        {pro.businessName}
+                        <Link
+                          href={`/provider/${pro.id}`}
+                          className="transition-colors hover:text-[#0E63B0] hover:underline"
+                        >
+                          {pro.businessName}
+                        </Link>
                       </h3>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                         <span>{pro.category}</span>
@@ -354,26 +365,34 @@ export function HomeShowcase({
                   </p>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-                  <div className="text-xs text-slate-500">
-                    <span className="block">
+                <div className="mt-5 border-t border-slate-100 pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>
                       From {formatMoney(pro.startingPriceCents, pro.currency || defaultCurrency)}
                     </span>
-                    <span className="mt-0.5 inline-flex items-center gap-1 font-medium text-[#0A1628]">
+                    <span className="inline-flex items-center gap-1 font-medium text-[#0A1628]">
                       <Clock className="size-3 text-[#0E63B0]" />
                       {pro.nextAvailableLabel}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="mt-3 flex items-center gap-2">
+                    <Link
+                      href={`/provider/${pro.id}`}
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#0E63B0]/30 bg-[#0E63B0]/5 px-3 text-xs font-semibold text-[#0E63B0] transition-colors hover:border-[#0E63B0] hover:bg-[#0E63B0]/10"
+                    >
+                      View Profile
+                      <ArrowRight className="size-3.5" />
+                    </Link>
                     <Link
                       href={`/find-pro?focus=${pro.id}`}
-                      className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 px-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50"
+                      aria-label={`${pro.businessName} on the map`}
                     >
-                      Map Pin
+                      <MapPin className="size-3.5" />
                     </Link>
                     <Link
                       href={`/book?provider=${pro.id}`}
-                      className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0A1628] px-3.5 text-xs font-semibold text-white hover:bg-[#0E63B0] whitespace-nowrap"
+                      className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0A1628] px-3.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-[#0E63B0]"
                     >
                       Book
                     </Link>

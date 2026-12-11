@@ -5200,10 +5200,10 @@ export default function AdminDashboardPage() {
                           <span>Map Setup</span>
                         </h2>
                         <p className="mt-0.5 max-w-2xl text-xs text-slate-500">
-                          The specialists map runs exclusively on Google Maps
-                          (<code className="rounded bg-slate-100 px-1">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code>).
-                          Turning it off hides the map, map pins and “Locate on Map” links — search,
-                          filters, directory cards and booking keep working.
+                          The specialists map runs on free OpenStreetMap tiles (Leaflet) — no API
+                          key or billing account needed. Turning it off hides the map, map pins and
+                          “Locate on Map” links — search, filters, directory cards and booking keep
+                          working.
                         </p>
                       </div>
                       <span
@@ -5233,7 +5233,7 @@ export default function AdminDashboardPage() {
                       />
                       <span>
                         <strong className="font-semibold text-[#0A1628]">
-                          Enable Google Maps for the marketplace
+                          Enable the specialists map for the marketplace
                         </strong>
                         <span className="mt-0.5 block text-slate-500">
                           Applies immediately to the public map, provider pages and the professional
@@ -5245,13 +5245,11 @@ export default function AdminDashboardPage() {
                     <div className="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs sm:grid-cols-2">
                       <div>
                         <p className="text-slate-400">Provider</p>
-                        <p className="mt-0.5 font-semibold text-[#0A1628]">Google Maps only</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">OpenStreetMap (free)</p>
                       </div>
                       <div>
-                        <p className="text-slate-400">Key configured</p>
-                        <p className="mt-0.5 font-semibold text-[#0A1628]">
-                          {process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ? 'Yes' : 'Not set'}
-                        </p>
+                        <p className="text-slate-400">API key</p>
+                        <p className="mt-0.5 font-semibold text-[#0A1628]">Not required</p>
                       </div>
                     </div>
                   </section>
