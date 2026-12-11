@@ -18,6 +18,12 @@ function env(name: string): string {
   return (process.env[name] ?? '').trim();
 }
 
+/** A blank console value means "not set here", so the environment takes over. */
+function pick(stored: string | undefined, envName: string): string {
+  const value = (stored ?? '').trim();
+  return value || env(envName);
+}
+
 export interface ResolvedWhatsappConfig {
   settings: WhatsappSettings;
   source: WhatsappConfigSource;
@@ -28,7 +34,12 @@ export interface ResolvedWhatsappConfig {
 /** Site origin used to render the webhook callback URL shown in the console. */
 export function whatsappCallbackUrl(origin?: string): string {
   const configured = env('APP_URL').replace(/\/+$/, '');
-  const base = (origin ?? configured ?? 'https://reserveme.org').replace(/\/+$/, '');
+  // Meta needs a publicly reachable URL, so a real APP_URL wins over the origin
+  // the admin happens to be browsing from (localhost during development).
+  const publicAppUrl = /^https?:\/\//i.test(configured) && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(configured)
+    ? configured
+    : '';
+  const base = (publicAppUrl || origin || configured || 'https://reserveme.org').replace(/\/+$/, '');
   return `${base}/api/whatsapp/webhook`;
 }
 
@@ -37,27 +48,33 @@ export function resolveWhatsappConfig(origin?: string): ResolvedWhatsappConfig {
   const stored = store.settings.whatsapp;
   const legacySender = store.settings.whatsappSenderNumber ?? '';
 
+  // Without an explicit WHATSAPP_ENABLED, having an env access token implies the
+  // feature is on — otherwise a headless deployment would silently skip sending.
+  const envEnabled = env('WHATSAPP_ENABLED');
+
   const settings: WhatsappSettings = {
-    enabled: stored?.enabled ?? store.settings.whatsappEnabled === true,
+    enabled:
+      stored?.enabled === true ||
+      (envEnabled ? envEnabled === 'true' : env('WHATSAPP_ACCESS_TOKEN') !== ''),
     provider: stored?.provider === 'webhook' ? 'webhook' : 'meta',
-    phoneNumberId: (stored?.phoneNumberId ?? env('WHATSAPP_PHONE_NUMBER_ID')).trim(),
-    wabaId: (stored?.wabaId ?? env('WHATSAPP_WABA_ID')).trim(),
-    accessToken: (stored?.accessToken ?? env('WHATSAPP_ACCESS_TOKEN')).trim(),
-    verifyToken: (stored?.verifyToken ?? env('WHATSAPP_VERIFY_TOKEN')).trim(),
-    apiVersion: (stored?.apiVersion || env('WHATSAPP_API_VERSION') || DEFAULT_API_VERSION).trim(),
-    senderNumber: (stored?.senderNumber ?? legacySender).trim(),
-    defaultDialCode: (stored?.defaultDialCode || env('WHATSAPP_DEFAULT_DIAL_CODE') || '').trim(),
+    phoneNumberId: pick(stored?.phoneNumberId, 'WHATSAPP_PHONE_NUMBER_ID'),
+    wabaId: pick(stored?.wabaId, 'WHATSAPP_WABA_ID'),
+    accessToken: pick(stored?.accessToken, 'WHATSAPP_ACCESS_TOKEN'),
+    verifyToken: pick(stored?.verifyToken, 'WHATSAPP_VERIFY_TOKEN'),
+    apiVersion: pick(stored?.apiVersion, 'WHATSAPP_API_VERSION') || DEFAULT_API_VERSION,
+    senderNumber: pick(stored?.senderNumber, 'WHATSAPP_SENDER_NUMBER') || (legacySender ?? '').trim(),
+    defaultDialCode: pick(stored?.defaultDialCode, 'WHATSAPP_DEFAULT_DIAL_CODE'),
     notificationsEnabled: stored?.notificationsEnabled !== false,
     queueAlertsEnabled: stored?.queueAlertsEnabled !== false,
     marketingEnabled: stored?.marketingEnabled === true,
     marketingTemplateName: (stored?.marketingTemplateName ?? '').trim(),
     marketingTemplateLang: (stored?.marketingTemplateLang || 'en').trim(),
-    webhookUrl: (stored?.webhookUrl ?? env('WHATSAPP_WEBHOOK_URL')).trim(),
+    webhookUrl: pick(stored?.webhookUrl, 'WHATSAPP_WEBHOOK_URL'),
   };
 
-  const source: WhatsappConfigSource = stored?.accessToken
+  const source: WhatsappConfigSource = (stored?.accessToken ?? '').trim()
     ? 'custom'
-    : env('WHATSAPP_ACCESS_TOKEN')
+    : settings.accessToken
       ? 'environment'
       : 'none';
 

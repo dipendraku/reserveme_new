@@ -489,7 +489,7 @@ export default function AdminDashboardPage() {
 
     const wa = data.settings.whatsapp;
     const waStatus = data.whatsappStatus;
-    setWaEnabled(Boolean(wa?.enabled ?? waStatus?.enabled));
+    setWaEnabled(Boolean(waStatus?.enabled ?? wa?.enabled));
     setWaProvider(wa?.provider === 'webhook' ? 'webhook' : 'meta');
     setWaPhoneNumberId(wa?.phoneNumberId || waStatus?.phoneNumberId || '');
     setWaWabaId(wa?.wabaId || waStatus?.wabaId || '');

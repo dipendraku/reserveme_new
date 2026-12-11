@@ -616,10 +616,11 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 | `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_WABA_ID` | Meta phone-number id and WhatsApp Business Account id |
 | `WHATSAPP_VERIFY_TOKEN` | Secret echoed by Meta when verifying `/api/whatsapp/webhook` |
 | `WHATSAPP_API_VERSION` / `WHATSAPP_DEFAULT_DIAL_CODE` | Graph version (default `v21.0`) and dial code for numbers stored without one |
+| `WHATSAPP_ENABLED` | `"false"` forces WhatsApp off; when unset, filling `WHATSAPP_ACCESS_TOKEN` turns it on |
 | `WHATSAPP_WEBHOOK_URL` | Bridge endpoint used when the transport is `webhook` |
 | `RESERVEME_STORE_FILE` | Where the JSON store is persisted. Defaults to `/tmp/reserveme-store-v3.json`; on a VPS/cPanel/Docker set a durable path such as `./.data/reserveme-store.json` (relative paths resolve from the project root, the directory is created on write and gitignored) |
 | `DISABLE_HMR` | `next.config.ts`: disables webpack watch when `"true"` |
-| `APP_URL` | Listed in `.env.example` but **not referenced** in code |
+| `APP_URL` | Public site origin. Rendered as the WhatsApp callback URL in the console even when the console is opened on localhost (a `localhost`/`127.0.0.1` value is ignored in favour of the request origin); defaults to `https://reserveme.org` |
 
 Supabase env values are validated heuristically; placeholders containing `YOUR_` / `MY_`, short keys, or non-http URLs count as "not configured" and the app silently stays on the local store.
 
@@ -705,7 +706,9 @@ Transport lives in `lib/whatsapp.server.ts`; configure it in **Admin → Setting
 | Marketing | Meta requires a pre-approved template for business-initiated messages: set the template name + language; `{{1}}` = recipient name, `{{2}}` = subject + message. Without a template only plain text (24-hour window) is sent. |
 | Logs | Every attempt is written to `whatsappLogs` (provider, status, category, error) and mirrored to Supabase `whatsapp_logs`; the webhook updates the same log with delivery receipts. |
 
-Console/environment precedence: values saved in the console win, the `WHATSAPP_*` env vars are the fallback (`whatsappStatus.source` reports which is active).
+Console/environment precedence: a value saved in the console wins; a blank console field falls back to the matching `WHATSAPP_*` env var, so the whole transport can be configured in `.env` alone (`whatsappStatus.source` reports which is active). `WHATSAPP_ENABLED="false"` forces the feature off, while leaving it unset turns WhatsApp on as soon as `WHATSAPP_ACCESS_TOKEN` is present.
+
+Meta setup in order: paste the callback URL → enter the same verify token you put in `WHATSAPP_VERIFY_TOKEN` (or in the console) → subscribe to `messages` → add the permanent token + phone-number id → send a test message from the console.
 
 ## 17. Change-safety rules for agents
 
