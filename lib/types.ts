@@ -202,6 +202,56 @@ export interface BookingRecord {
   queueOrder: number;
   notes: string;
   createdAt: string;
+  /** POS discount applied to the subtotal (studio currency cents). */
+  discountCents?: number;
+  /** Per-bill tax switch set from the POS (defaults to the studio's tax setting). */
+  taxEnabled?: boolean;
+  /** Split payment breakdown recorded at POS checkout. */
+  payments?: { method: string; amountCents: number }[];
+  /** Cash tendered at POS (cents) and the change returned. */
+  tenderCents?: number;
+  changeCents?: number;
+  /** Cockpit service workflow timestamps (waiting → in chair → service complete). */
+  serviceStartedAt?: string;
+  serviceCompletedAt?: string;
+}
+
+/** One cash in/out movement recorded inside an open cash counter session. */
+export interface CashCounterMovement {
+  id: string;
+  type: 'in' | 'out';
+  amountCents: number;
+  reason: string;
+  createdAt: string;
+  bookingId?: string | null;
+}
+
+/** A cashier shift (cash counter) for a provider's POS. */
+export interface CashCounterSession {
+  id: string;
+  providerId: string;
+  providerBusinessName: string;
+  status: 'open' | 'closed';
+  openingFloatCents: number;
+  openedAt: string;
+  openedBy: string;
+  closedAt?: string;
+  closedBy?: string;
+  closingCountedCents?: number;
+  closingNotes?: string;
+  movements: CashCounterMovement[];
+}
+
+/** Provider-managed customer record (CRM contact that may not have bookings yet). */
+export interface ProviderClientRecord {
+  id: string;
+  providerId: string;
+  name: string;
+  email: string;
+  phone: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ReviewRecord {
@@ -222,6 +272,8 @@ export interface ReviewRecord {
 export interface ClientCrmRecord {
   id: string;
   providerId: string;
+  /** Registry id when the client was added/edited by the provider. */
+  clientId?: string | null;
   name: string;
   email: string;
   phone: string;

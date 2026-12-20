@@ -6,12 +6,15 @@ import type {
   AuditLogRecord,
   BookingRecord,
   BookingStatus,
+  CashCounterMovement,
+  CashCounterSession,
   ClientCrmRecord,
   CommissionCharge,
   EmailLogRecord,
   LocalAddressEntry,
   PlatformSettings,
   ProfessionalProfile,
+  ProviderClientRecord,
   ProviderCommissionConfig,
   ProviderSubscription,
   ReviewRecord,
@@ -45,6 +48,10 @@ interface ReserveStore {
   auditLogs: AuditLogRecord[];
   commissionConfigs: ProviderCommissionConfig[];
   commissionCharges: CommissionCharge[];
+  /** POS cash counter sessions (open/closed) per provider. */
+  cashCounters: CashCounterSession[];
+  /** Provider-managed customer contacts for the CRM & POS picker. */
+  providerClients: ProviderClientRecord[];
   /** Server-only two-step secrets (TOTP seed / recovery codes) keyed by user id. */
   twoFactorSecrets: Record<string, TwoFactorSecretRecord>;
   version: number;
@@ -1598,6 +1605,8 @@ function createSeedStore(): ReserveStore {
     auditLogs,
     commissionConfigs,
     commissionCharges,
+    cashCounters: [],
+    providerClients: [],
     twoFactorSecrets: {},
     savedProvidersByCustomer: {
       'user-customer-1': ['pro-elena', 'pro-priya'],
@@ -1661,6 +1670,15 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
     commissionCharges: Array.isArray(parsed.commissionCharges)
       ? parsed.commissionCharges
       : seed.commissionCharges,
+    cashCounters: Array.isArray(parsed.cashCounters)
+      ? parsed.cashCounters.map((session) => ({
+          ...session,
+          movements: Array.isArray(session.movements) ? session.movements : [],
+        }))
+      : seed.cashCounters,
+    providerClients: Array.isArray(parsed.providerClients)
+      ? parsed.providerClients
+      : seed.providerClients,
     settings: {
       ...seed.settings,
       ...(parsed.settings ?? {}),
@@ -1811,7 +1829,9 @@ export function getStore(): ReserveStore {
     !Array.isArray(globalForStore.__reserveStore.commissionCharges) ||
     !Array.isArray(globalForStore.__reserveStore.auditLogs) ||
     !Array.isArray(globalForStore.__reserveStore.subscriptionPlans) ||
-    !Array.isArray(globalForStore.__reserveStore.providerSubscriptions)
+    !Array.isArray(globalForStore.__reserveStore.providerSubscriptions) ||
+    !Array.isArray(globalForStore.__reserveStore.cashCounters) ||
+    !Array.isArray(globalForStore.__reserveStore.providerClients)
   ) {
     // Backfill collections/settings added after this process booted (long-running dev
     // server or an older persisted store) without losing existing data.
@@ -1830,19 +1850,26 @@ export function bumpStoreVersion(): number {
 export function computeBookingTotals(
   lineItems: { priceCents: number; quantity: number }[],
   platformFeeCents: number,
-  taxPercent: number
+  taxPercent: number,
+  options?: { discountCents?: number }
 ) {
   const subtotalCents = lineItems.reduce(
     (sum, item) => sum + Math.max(0, item.priceCents) * Math.max(1, item.quantity),
     0
   );
-  const taxCents = Math.round((subtotalCents * Math.max(0, taxPercent)) / 100);
+  const discountCents = Math.min(
+    subtotalCents,
+    Math.max(0, Math.round(options?.discountCents ?? 0))
+  );
+  const taxableCents = subtotalCents - discountCents;
+  const taxCents = Math.round((taxableCents * Math.max(0, taxPercent)) / 100);
   const feeCents = Math.max(0, platformFeeCents);
   return {
     subtotalCents,
+    discountCents,
     platformFeeCents: feeCents,
     taxCents,
-    totalCents: subtotalCents + feeCents + taxCents,
+    totalCents: taxableCents + feeCents + taxCents,
   };
 }
 
@@ -1940,12 +1967,24 @@ export function isProviderPubliclyVisible(provider: {
   return provider.listed !== false && provider.bookingEnabled;
 }
 
+/** Removes a user account and its stored password hash. */
+export function removeUserAccount(userId: string): UserAccount | null {
+  const store = getStore();
+  const index = store.users.findIndex((u) => u.id === userId);
+  if (index < 0) return null;
+  const [removed] = store.users.splice(index, 1);
+  delete store.passwordHashes[userId];
+  bumpStoreVersion();
+  return removed;
+}
+
 /** Permanently removes a provider profile plus its commission configuration. */
 export function deleteProfessionalProfile(providerId: string): {
   ok: boolean;
   error?: string;
   businessName?: string;
   userId?: string | null;
+  userEmail?: string | null;
 } {
   const store = getStore();
   const index = store.professionals.findIndex((p) => p.id === providerId);
@@ -1955,11 +1994,11 @@ export function deleteProfessionalProfile(providerId: string): {
   store.commissionConfigs = store.commissionConfigs.filter((c) => c.providerId !== providerId);
   store.commissionCharges = store.commissionCharges.filter((c) => c.providerId !== providerId);
 
-  // Keep bookings and reviews for the audit trail, but stop the studio account
-  // from signing in and reopening a deleted profile.
+  // Keep bookings and reviews for the audit trail, but remove the studio login so
+  // the email address is freed for a future provider and the deleted profile can't be reopened.
   const linkedUser = store.users.find((u) => u.id === removed.userId) ?? null;
   if (linkedUser && linkedUser.role === 'professional') {
-    linkedUser.suspended = true;
+    removeUserAccount(linkedUser.id);
   }
 
   bumpStoreVersion();
@@ -1967,6 +2006,7 @@ export function deleteProfessionalProfile(providerId: string): {
     ok: true,
     businessName: removed.businessName,
     userId: linkedUser?.id ?? null,
+    userEmail: linkedUser?.email ?? null,
   };
 }
 
@@ -2048,7 +2088,224 @@ export function getProviderCrmClients(providerId: string): ClientCrmRecord[] {
       if (b.notes && !existing.notes) existing.notes = b.notes;
     }
   }
-  return Array.from(byEmail.values()).sort((a, b) => b.lastVisitDate.localeCompare(a.lastVisitDate));
+  // Overlay provider-managed customers (added/edited from the Clients CRM or POS).
+  for (const client of store.providerClients.filter((c) => c.providerId === providerId)) {
+    const key = client.email.toLowerCase();
+    const existing = byEmail.get(key);
+    if (existing) {
+      existing.clientId = client.id;
+      existing.name = client.name || existing.name;
+      existing.phone = client.phone || existing.phone;
+      if (client.notes) existing.notes = client.notes;
+    } else {
+      byEmail.set(key, {
+        id: `crm-${key}`,
+        providerId,
+        clientId: client.id,
+        name: client.name,
+        email: client.email,
+        phone: client.phone,
+        totalVisits: 0,
+        totalSpentCents: 0,
+        lastVisitDate: '',
+        notes: client.notes || '',
+      });
+    }
+  }
+  return Array.from(byEmail.values()).sort((a, b) =>
+    b.lastVisitDate.localeCompare(a.lastVisitDate)
+  );
+}
+
+export function createProviderClient(
+  providerId: string,
+  input: { name: string; email: string; phone?: string; notes?: string }
+): { ok: boolean; client?: ProviderClientRecord; error?: string } {
+  const store = getStore();
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  if (!name) return { ok: false, error: 'Customer name is required.' };
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: 'Enter a valid customer email address.' };
+  }
+  const existing = store.providerClients.find(
+    (c) => c.providerId === providerId && c.email.toLowerCase() === email
+  );
+  if (existing) {
+    return { ok: false, error: 'A customer with this email already exists in your directory.' };
+  }
+  const now = new Date().toISOString();
+  const client: ProviderClientRecord = {
+    id: `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    providerId,
+    name,
+    email,
+    phone: (input.phone ?? '').trim(),
+    notes: (input.notes ?? '').trim(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.providerClients.push(client);
+  bumpStoreVersion();
+  return { ok: true, client };
+}
+
+export function updateProviderClient(
+  providerId: string,
+  patch: {
+    clientId?: string | null;
+    lookupEmail?: string | null;
+    name?: string;
+    email?: string;
+    phone?: string;
+    notes?: string;
+  }
+): { ok: boolean; client?: ProviderClientRecord; error?: string } {
+  const store = getStore();
+  const lookup = (patch.lookupEmail ?? '').trim().toLowerCase();
+  const existing = patch.clientId
+    ? store.providerClients.find((c) => c.id === patch.clientId && c.providerId === providerId)
+    : lookup
+      ? store.providerClients.find(
+          (c) => c.providerId === providerId && c.email.toLowerCase() === lookup
+        )
+      : undefined;
+  const previousEmail = (existing ? existing.email : lookup).toLowerCase();
+
+  let client: ProviderClientRecord;
+  if (existing) {
+    client = existing;
+    if (patch.name !== undefined) {
+      const name = patch.name.trim();
+      if (!name) return { ok: false, error: 'Customer name is required.' };
+      client.name = name;
+    }
+    if (patch.email !== undefined) {
+      const email = patch.email.trim().toLowerCase();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return { ok: false, error: 'Enter a valid customer email address.' };
+      }
+      const duplicate = store.providerClients.find(
+        (c) => c.providerId === providerId && c.id !== client.id && c.email.toLowerCase() === email
+      );
+      if (duplicate) {
+        return { ok: false, error: 'Another customer already uses this email address.' };
+      }
+      client.email = email;
+    }
+    if (patch.phone !== undefined) client.phone = patch.phone.trim();
+    if (patch.notes !== undefined) client.notes = patch.notes.trim();
+    client.updatedAt = new Date().toISOString();
+  } else {
+    // Customers coming from bookings have no registry record yet — materialise one.
+    if (!lookup) return { ok: false, error: 'Customer not found.' };
+    const created = createProviderClient(providerId, {
+      name: patch.name ?? '',
+      email: patch.email ?? lookup,
+      phone: patch.phone,
+      notes: patch.notes,
+    });
+    if (!created.ok || !created.client) {
+      return { ok: false, error: created.error ?? 'Could not save the customer.' };
+    }
+    client = created.client;
+  }
+
+  // Keep this provider's bookings in sync with the edited customer identity.
+  const nextEmail = client.email.toLowerCase();
+  for (const booking of store.bookings) {
+    if (booking.providerId !== providerId) continue;
+    if (booking.customerEmail.toLowerCase() !== previousEmail) continue;
+    booking.customerEmail = nextEmail;
+    booking.customerName = client.name;
+    booking.customerPhone = client.phone;
+    void syncBookingToSupabase(booking);
+  }
+
+  bumpStoreVersion();
+  return { ok: true, client };
+}
+
+export function getActiveCashCounter(providerId: string): CashCounterSession | null {
+  return (
+    getStore().cashCounters.find(
+      (session) => session.providerId === providerId && session.status === 'open'
+    ) ?? null
+  );
+}
+
+export function getProviderCashCounters(providerId: string, limit = 10): CashCounterSession[] {
+  return getStore()
+    .cashCounters.filter((session) => session.providerId === providerId)
+    .sort((a, b) => b.openedAt.localeCompare(a.openedAt))
+    .slice(0, limit);
+}
+
+export function openCashCounter(
+  providerId: string,
+  providerBusinessName: string,
+  openingFloatCents: number,
+  openedBy: string
+): { ok: boolean; session?: CashCounterSession; error?: string } {
+  const store = getStore();
+  if (getActiveCashCounter(providerId)) {
+    return { ok: false, error: 'A cash counter is already open. Close it before opening a new one.' };
+  }
+  const session: CashCounterSession = {
+    id: `cc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    providerId,
+    providerBusinessName,
+    status: 'open',
+    openingFloatCents: Math.max(0, Math.round(openingFloatCents)),
+    openedAt: new Date().toISOString(),
+    openedBy,
+    movements: [],
+  };
+  store.cashCounters.unshift(session);
+  bumpStoreVersion();
+  return { ok: true, session };
+}
+
+export function addCashCounterMovement(
+  providerId: string,
+  input: { type: 'in' | 'out'; amountCents: number; reason?: string; bookingId?: string }
+): { ok: boolean; session?: CashCounterSession; movement?: CashCounterMovement; error?: string } {
+  const session = getActiveCashCounter(providerId);
+  if (!session) {
+    return { ok: false, error: 'Open the cash counter before recording cash in/out.' };
+  }
+  const amountCents = Math.round(input.amountCents);
+  if (!Number.isFinite(amountCents) || amountCents <= 0) {
+    return { ok: false, error: 'Enter a cash amount greater than zero.' };
+  }
+  const movement: CashCounterMovement = {
+    id: `ccm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    type: input.type === 'out' ? 'out' : 'in',
+    amountCents,
+    reason: (input.reason ?? '').trim() || (input.type === 'out' ? 'Cash out' : 'Cash in'),
+    createdAt: new Date().toISOString(),
+    bookingId: input.bookingId ?? null,
+  };
+  session.movements.push(movement);
+  bumpStoreVersion();
+  return { ok: true, session, movement };
+}
+
+export function closeCashCounter(
+  providerId: string,
+  closingCountedCents: number,
+  closedBy: string,
+  notes?: string
+): { ok: boolean; session?: CashCounterSession; error?: string } {
+  const session = getActiveCashCounter(providerId);
+  if (!session) return { ok: false, error: 'No open cash counter to close.' };
+  session.status = 'closed';
+  session.closedAt = new Date().toISOString();
+  session.closedBy = closedBy;
+  session.closingCountedCents = Math.max(0, Math.round(closingCountedCents));
+  session.closingNotes = (notes ?? '').trim();
+  bumpStoreVersion();
+  return { ok: true, session };
 }
 
 export function buildSevenDaySeries(bookings: BookingRecord[]) {

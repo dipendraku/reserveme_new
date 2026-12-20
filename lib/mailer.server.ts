@@ -1,3 +1,5 @@
+import net from 'node:net';
+import { promises as dnsPromises } from 'node:dns';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { getStore } from './store.server';
 import type { SmtpConfigSource, SmtpPublicConfig } from './types';
@@ -128,12 +130,39 @@ export function getSmtpPublicConfig(): SmtpPublicConfig {
 
 let cachedTransport: { key: string; transporter: Transporter } | null = null;
 
-function getTransporter(config: ResolvedSmtpConfig): Transporter {
-  const key = [config.host, config.port, config.secure, config.username, config.password].join('|');
+/**
+ * Nodemailer resolves hosts with c-ares (`dns.resolve4`/`resolve6`), which can stall and
+ * time out on Windows/local resolver setups even though the OS resolver works. Resolve
+ * through `dns.lookup` here, then pass the address to nodemailer while keeping the
+ * original hostname as the TLS server name for SNI/certificate validation.
+ */
+async function resolveTransportHost(host: string): Promise<{ host: string; servername?: string }> {
+  if (net.isIP(host)) return { host };
+  try {
+    const addresses = await dnsPromises.lookup(host, { all: true, verbatim: false });
+    const preferred = addresses.find((entry) => entry.family === 4) ?? addresses[0];
+    if (preferred) return { host: preferred.address, servername: host };
+  } catch {
+    // Fall back to nodemailer's own hostname resolution.
+  }
+  return { host };
+}
+
+async function getTransporter(config: ResolvedSmtpConfig): Promise<Transporter> {
+  const resolved = await resolveTransportHost(config.host);
+  const key = [
+    resolved.host,
+    config.host,
+    config.port,
+    config.secure,
+    config.username,
+    config.password,
+  ].join('|');
   if (cachedTransport?.key === key) return cachedTransport.transporter;
 
   const transporter = nodemailer.createTransport({
-    host: config.host,
+    host: resolved.host,
+    servername: resolved.servername,
     port: config.port,
     secure: config.secure,
     auth: config.username ? { user: config.username, pass: config.password } : undefined,
@@ -172,7 +201,8 @@ export async function sendSmtpMail(
   }
 
   try {
-    const info = await getTransporter(config).sendMail({
+    const transporter = await getTransporter(config);
+    const info = await transporter.sendMail({
       from: formatFrom(config),
       to: input.to,
       replyTo: config.replyTo || undefined,
@@ -200,7 +230,8 @@ export async function verifySmtpConnection(): Promise<{ ok: boolean; error?: str
     return { ok: false, error: 'SMTP is not configured yet.' };
   }
   try {
-    await getTransporter(config).verify();
+    const transporter = await getTransporter(config);
+    await transporter.verify();
     return { ok: true };
   } catch (err) {
     return {

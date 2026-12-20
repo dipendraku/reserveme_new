@@ -114,29 +114,38 @@ function countryKey(
 }
 
 /**
- * Local customers always see the studio's own rate exactly as it was entered.
- * Prices are only converted for international customers (viewer country differs
- * from the provider country), where the studio's rate is shown alongside.
+ * Local customers see the studio's own rate exactly as it was entered, unless
+ * their account currency differs from the studio's (e.g. a studio billing in
+ * another currency). International customers get the converted estimate with
+ * the studio's rate shown alongside.
  */
 export function resolvePriceView(input: PriceViewInput): PriceView {
   const providerCurrency = (clean(input.providerCurrency) || clean(input.platformCurrency) || 'USD').toUpperCase();
   const providerCountry = countryKey(input.providerCountry, input.servedCountries);
   const viewerCountry = countryKey(input.viewerCountry, input.servedCountries);
+  const explicitViewerCurrency = clean(input.viewerCurrency).toUpperCase();
 
-  if (!viewerCountry || !providerCountry || viewerCountry === providerCountry) {
+  if (!viewerCountry && !explicitViewerCurrency) {
     return { currency: providerCurrency, providerCurrency, converted: false };
   }
 
+  const sameCountry = Boolean(
+    viewerCountry && providerCountry && viewerCountry === providerCountry
+  );
   const viewerCurrency = (
-    clean(input.viewerCurrency) ||
-    clean(input.platformCurrency) ||
+    explicitViewerCurrency ||
+    (sameCountry ? providerCurrency : clean(input.platformCurrency)) ||
     providerCurrency
   ).toUpperCase();
+
+  if (viewerCurrency === providerCurrency) {
+    return { currency: providerCurrency, providerCurrency, converted: false };
+  }
 
   return {
     currency: viewerCurrency,
     providerCurrency,
-    converted: viewerCurrency !== providerCurrency,
+    converted: true,
   };
 }
 

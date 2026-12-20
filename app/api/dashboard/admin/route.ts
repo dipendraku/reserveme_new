@@ -22,6 +22,7 @@ import {
   getStore,
   isCountryServed,
   recomputeProviderRatings,
+  removeUserAccount,
   resolveSessionUser,
   setUserPassword,
   settleAllProviderCharges,
@@ -49,6 +50,44 @@ async function getSessionActor(): Promise<UserAccount | null> {
   const user = getStore().users.find((account) => account.id === uid);
   if (!user || user.suspended) return null;
   return user;
+}
+
+/** Best-effort removal of the mirrored Supabase Auth login for a deleted provider. */
+async function deleteSupabaseAuthUserByEmail(email: string): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const target = email.trim().toLowerCase();
+  try {
+    const perPage = 1000;
+    for (let page = 1; page <= 20; page += 1) {
+      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
+      if (error || !data?.users?.length) return;
+      const match = data.users.find((account) => account.email?.toLowerCase() === target);
+      if (match) {
+        await supabase.auth.admin.deleteUser(match.id);
+        return;
+      }
+      if (data.users.length < perPage) return;
+    }
+  } catch {
+    // Local store already freed the email; Supabase mirror cleanup is best-effort.
+  }
+}
+
+/** Best-effort password sync for the mirrored Supabase Auth login of a provider. */
+async function updateSupabaseAuthPasswordByEmail(email: string, password: string): Promise<void> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const target = email.trim().toLowerCase();
+  try {
+    const { data } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    const match = data?.users?.find((account) => account.email?.toLowerCase() === target);
+    if (match) {
+      await supabase.auth.admin.updateUserById(match.id, { password });
+    }
+  } catch {
+    // Local password already updated; Supabase mirror sync is best-effort.
+  }
 }
 
 /** Platform settings safe to send to the browser (SMTP password / SMS token removed). */
@@ -155,6 +194,21 @@ export async function GET(request: Request) {
       sevenDaySeries: buildSevenDaySeries(bookings),
       professionals: store.professionals,
       users: store.users,
+      suspendedProviders: store.users
+        .filter(
+          (u) =>
+            u.role === 'professional' &&
+            u.suspended &&
+            !store.professionals.some((p) => p.userId === u.id)
+        )
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          phone: u.phone,
+          avatarUrl: u.avatarUrl,
+          createdAt: u.createdAt,
+        })),
       bookings,
       reviews,
       emailLogs: store.emailLogs,
@@ -211,6 +265,9 @@ export async function POST(request: Request) {
       | 'toggle_user_suspend'
       | 'create_user'
       | 'create_professional_login'
+      | 'delete_suspended_provider'
+      | 'recreate_provider'
+      | 'resend_provider_credentials'
       | 'update_booking_status'
       | 'moderate_review'
       | 'add_category'
@@ -424,6 +481,9 @@ export async function POST(request: Request) {
     if (!removed.ok) {
       return NextResponse.json({ error: removed.error ?? 'Professional not found.' }, { status: 404 });
     }
+    if (removed.userEmail) {
+      void deleteSupabaseAuthUserByEmail(removed.userEmail);
+    }
     audit(
       actor,
       request,
@@ -434,6 +494,127 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({
       message: `${removed.businessName ?? 'Provider'} deleted. Existing bookings stay in the ledger.`,
+    });
+  }
+
+  if (body.action === 'delete_suspended_provider' && body.userId) {
+    const target = store.users.find((u) => u.id === body.userId);
+    if (!target || target.role !== 'professional') {
+      return NextResponse.json({ error: 'Suspended provider login not found.' }, { status: 404 });
+    }
+    if (store.professionals.some((p) => p.userId === target.id)) {
+      return NextResponse.json(
+        { error: 'This provider still has a profile. Delete the provider profile instead.' },
+        { status: 409 }
+      );
+    }
+    removeUserAccount(target.id);
+    void deleteSupabaseAuthUserByEmail(target.email);
+    audit(
+      actor,
+      request,
+      'delete_suspended_provider',
+      'user',
+      target.id,
+      `Deleted suspended provider login for ${target.email}`
+    );
+    return NextResponse.json({
+      message: `Suspended provider login ${target.email} deleted. The email can be used for a new provider.`,
+    });
+  }
+
+  if (body.action === 'recreate_provider' && body.userId) {
+    const target = store.users.find((u) => u.id === body.userId);
+    if (!target || target.role !== 'professional') {
+      return NextResponse.json({ error: 'Suspended provider login not found.' }, { status: 404 });
+    }
+    if (store.professionals.some((p) => p.userId === target.id)) {
+      return NextResponse.json(
+        { error: 'This provider already has a profile.' },
+        { status: 409 }
+      );
+    }
+    target.suspended = false;
+    if (body.name?.trim()) target.name = body.name.trim();
+    void syncUserToSupabase(target);
+    const createdPro = ensureProfessionalProfileForUser(target, {
+      businessName: body.businessName?.trim() || `${target.name} Studio`,
+      category: body.category,
+      neighborhood: body.neighborhood,
+      verified: true,
+    });
+    audit(
+      actor,
+      request,
+      'recreate_provider',
+      'provider',
+      createdPro.id,
+      `Re-created provider profile ${createdPro.businessName} for ${target.email}`
+    );
+    return NextResponse.json(
+      {
+        professional: createdPro,
+        message: `${createdPro.businessName} re-created. Use Resend Login Password to send fresh credentials.`,
+      },
+      { status: 201 }
+    );
+  }
+
+  if (body.action === 'resend_provider_credentials' && (body.providerId || body.userId)) {
+    let pro = body.providerId
+      ? store.professionals.find((p) => p.id === body.providerId) ?? null
+      : null;
+    const target = pro
+      ? store.users.find((u) => u.id === pro!.userId) ?? null
+      : body.userId
+        ? store.users.find((u) => u.id === body.userId) ?? null
+        : null;
+    if (!pro && target) {
+      pro = store.professionals.find((p) => p.userId === target.id) ?? null;
+    }
+    if (!target || target.role !== 'professional') {
+      return NextResponse.json({ error: 'Provider login not found.' }, { status: 404 });
+    }
+    if (target.suspended) {
+      return NextResponse.json(
+        { error: 'This provider login is suspended. Re-create or restore the account first.' },
+        { status: 400 }
+      );
+    }
+
+    const issuedPassword = generateTemporaryPassword(10);
+    setUserPassword(target.id, issuedPassword);
+    await updateSupabaseAuthPasswordByEmail(target.email, issuedPassword);
+
+    const emailLog = await sendTransactionalEmail({
+      to: target.email,
+      recipientName: target.name,
+      subject: `Your ReserveMe Professional Login Credentials${pro?.businessName ? ` (${pro.businessName})` : ''}`,
+      template: 'professional_credentials',
+      text: `Hi ${target.name},\n\nYour ReserveMe Professional login password has been reset by an administrator${pro?.businessName ? ` for ${pro.businessName}` : ''}.\n\nEmail: ${target.email}\nTemporary Password: ${issuedPassword}\nSign in at /login to manage your Professional Cockpit and Map Pin.`,
+    });
+
+    audit(
+      actor,
+      request,
+      'resend_provider_credentials',
+      'user',
+      target.id,
+      `Reset and emailed login password for ${target.email}`
+    );
+
+    return NextResponse.json({
+      issuedCredentials: {
+        email: target.email,
+        temporaryPassword: issuedPassword,
+        role: target.role,
+        businessName: pro?.businessName ?? null,
+      },
+      emailSent: emailLog,
+      message:
+        emailLog.deliveryStatus === 'sent'
+          ? `New login password emailed to ${target.email}.`
+          : `Password reset, but email delivery failed${emailLog.deliveryError ? `: ${emailLog.deliveryError}` : '.'}`,
     });
   }
 
@@ -689,8 +870,20 @@ export async function POST(request: Request) {
     if (!name || !email) {
       return NextResponse.json({ error: 'Name and email are required.' }, { status: 400 });
     }
-    if (store.users.some((u) => u.email.toLowerCase() === email)) {
-      return NextResponse.json({ error: 'Email already registered.' }, { status: 409 });
+    const existingByEmail = store.users.find((u) => u.email.toLowerCase() === email);
+    if (existingByEmail) {
+      // A deleted provider's login can linger as a suspended professional account
+      // with no profile; free that email so the provider can be re-created.
+      const orphanedDeletedProvider =
+        body.action === 'create_professional_login' &&
+        existingByEmail.role === 'professional' &&
+        existingByEmail.suspended &&
+        !store.professionals.some((p) => p.userId === existingByEmail.id);
+      if (!orphanedDeletedProvider) {
+        return NextResponse.json({ error: 'Email already registered.' }, { status: 409 });
+      }
+      removeUserAccount(existingByEmail.id);
+      void deleteSupabaseAuthUserByEmail(existingByEmail.email);
     }
 
     const issuedPassword = (body.password ?? '').trim() || generateTemporaryPassword(10);

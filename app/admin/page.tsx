@@ -89,6 +89,15 @@ interface IssuedCredentials {
   businessName: string | null;
 }
 
+interface SuspendedProviderAccount {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  avatarUrl: string;
+  createdAt: string;
+}
+
 interface AdminPayload {
   user: UserAccount;
   isAuthorizedAdmin: boolean;
@@ -112,6 +121,7 @@ interface AdminPayload {
   sevenDaySeries: { day: string; bookings: number; revenueDollars: number }[];
   professionals: ProfessionalProfile[];
   users: UserAccount[];
+  suspendedProviders?: SuspendedProviderAccount[];
   bookings: BookingRecord[];
   reviews: ReviewRecord[];
   emailLogs: EmailLogRecord[];
@@ -1030,6 +1040,23 @@ export default function AdminDashboardPage() {
     if (res) setCommissionEditorId(null);
   };
 
+  const handleResendProviderCredentials = async (target: {
+    providerId?: string;
+    userId?: string;
+  }) => {
+    const result = await runAdminMutation<{
+      issuedCredentials?: IssuedCredentials;
+      message?: string;
+    }>({ action: 'resend_provider_credentials', ...target });
+    if (result) {
+      if (result.issuedCredentials) {
+        setIssuedCreds(result.issuedCredentials);
+        setCopiedCreds(false);
+      }
+      if (result.message) showNotice(result.message);
+    }
+  };
+
   const handleCopyCredentials = async () => {
     if (!issuedCreds) return;
     const text = `ReserveMe ${issuedCreds.role === 'professional' ? 'Professional Studio' : issuedCreds.role} Login\nEmail: ${issuedCreds.email}\nPassword: ${issuedCreds.temporaryPassword}${issuedCreds.businessName ? `\nStudio: ${issuedCreds.businessName}` : ''}`;
@@ -1223,49 +1250,51 @@ export default function AdminDashboardPage() {
         .map((country) => country.name),
     [payload]
   );
-  const proCountries = useMemo(
-    () =>
+  const addrMatches = (a: string | undefined, b: string | undefined) =>
+    (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+  const proCountries = useMemo(() => {
+    const base =
       servedCountryNames.length > 0
-        ? [...servedCountryNames].sort()
-        : Array.from(new Set(addrEntries.map((a) => a.country))).sort(),
-    [servedCountryNames, addrEntries]
-  );
-  const proStates = useMemo(
-    () =>
-      Array.from(
-        new Set(addrEntries.filter((a) => !proCountry || a.country === proCountry).map((a) => a.state))
-      ).sort(),
+        ? [...servedCountryNames]
+        : Array.from(new Set(addrEntries.map((a) => a.country)));
+    // Keep the provider's already-saved country visible even when it is no longer served.
+    if (proCountry && !base.some((c) => addrMatches(c, proCountry))) base.push(proCountry);
+    return Array.from(new Set(base)).sort();
+  }, [servedCountryNames, addrEntries, proCountry]);
+  const proCountryEntries = useMemo(
+    () => addrEntries.filter((a) => !proCountry || addrMatches(a.country, proCountry)),
     [addrEntries, proCountry]
   );
-  const proDistricts = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          addrEntries
-            .filter(
-              (a) => (!proCountry || a.country === proCountry) && (!proState || a.state === proState)
-            )
-            .map((a) => a.district)
-        )
-      ).sort(),
-    [addrEntries, proCountry, proState]
+  const proStates = useMemo(() => {
+    const states = proCountryEntries.map((a) => a.state);
+    if (proState && !states.some((s) => addrMatches(s, proState))) states.push(proState);
+    return Array.from(new Set(states.filter(Boolean))).sort();
+  }, [proCountryEntries, proState]);
+  const proStateEntries = useMemo(
+    () => proCountryEntries.filter((a) => !proState || addrMatches(a.state, proState)),
+    [proCountryEntries, proState]
   );
-  const proLandmarks = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          addrEntries
-            .filter(
-              (a) =>
-                (!proCountry || a.country === proCountry) &&
-                (!proState || a.state === proState) &&
-                (!proDistrict || a.district === proDistrict)
-            )
-            .map((a) => a.landmark)
-        )
-      ).sort(),
-    [addrEntries, proCountry, proState, proDistrict]
+  const proDistricts = useMemo(() => {
+    const districts = proStateEntries.map((a) => a.district);
+    if (proDistrict && !districts.some((d) => addrMatches(d, proDistrict))) {
+      districts.push(proDistrict);
+    }
+    return Array.from(new Set(districts.filter(Boolean))).sort();
+  }, [proStateEntries, proDistrict]);
+  const proDistrictEntries = useMemo(
+    () => proStateEntries.filter((a) => !proDistrict || addrMatches(a.district, proDistrict)),
+    [proStateEntries, proDistrict]
   );
+  const proLandmarks = useMemo(() => {
+    const landmarks = proDistrictEntries.map((a) => a.landmark);
+    if (proLandmark && !landmarks.some((l) => addrMatches(l, proLandmark))) {
+      landmarks.push(proLandmark);
+    }
+    return Array.from(new Set(landmarks.filter(Boolean))).sort();
+  }, [proDistrictEntries, proLandmark]);
+  const proCountryServed =
+    proCountries.includes(proCountry) &&
+    servedCountryNames.some((name) => addrMatches(name, proCountry));
 
   return (
     <WorkspaceShell
@@ -1421,6 +1450,40 @@ export default function AdminDashboardPage() {
 
           {activeTab === 'providers' && (
             <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              {issuedCreds && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-200 bg-emerald-50/80 px-5 py-3 text-xs text-emerald-900">
+                  <div className="space-y-0.5 font-mono">
+                    <p className="flex items-center gap-1.5 font-sans font-semibold">
+                      <KeyRound className="size-3.5" />
+                      Issued Login Credentials
+                    </p>
+                    <p>
+                      <span className="text-emerald-700/70">Email:</span> {issuedCreds.email}
+                    </p>
+                    <p>
+                      <span className="text-emerald-700/70">Password:</span>{' '}
+                      {issuedCreds.temporaryPassword}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCredentials()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      {copiedCreds ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                      <span>{copiedCreds ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIssuedCreds(null)}
+                      className="h-8 rounded-lg border border-emerald-300 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="space-y-4 border-b border-slate-200 p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -1621,6 +1684,15 @@ export default function AdminDashboardPage() {
                             </button>
                             <button
                               type="button"
+                              onClick={() => void handleResendProviderCredentials({ providerId: pro.id })}
+                              title="Generate a new temporary password and email it to the provider"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                            >
+                              <KeyRound className="size-3" />
+                              <span>Resend Login</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setActiveTab('accounts')}
                               className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
                             >
@@ -1690,7 +1762,7 @@ export default function AdminDashboardPage() {
                               onClick={() => {
                                 if (
                                   !window.confirm(
-                                    `Delete the profile for ${pro.businessName}? This removes it from the app, keeps past bookings in the ledger, and suspends the studio login.`
+                                    `Delete the profile for ${pro.businessName}? This removes it from the app, keeps past bookings in the ledger, and deletes the provider login so the email can be reused.`
                                   )
                                 ) {
                                   return;
@@ -1712,6 +1784,123 @@ export default function AdminDashboardPage() {
                   </tbody>
                 </table>
               </div>
+
+              {(payload.suspendedProviders ?? []).length > 0 && (
+                <div className="border-t border-slate-200">
+                  <div className="p-5 pb-3">
+                    <h3 className="text-sm font-semibold text-[#0A1628]">Suspended Provider Logins</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Professional accounts suspended without an active provider profile. Re-create a
+                      provider profile to restore the provider, or delete the login to free the email
+                      address for a new provider.
+                    </p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-y border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
+                        <tr>
+                          <th className="px-5 py-3">Suspended Account</th>
+                          <th className="px-5 py-3">Status</th>
+                          <th className="px-5 py-3">Created</th>
+                          <th className="px-5 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(payload.suspendedProviders ?? [])
+                          .filter((sp) => {
+                            const q = providerSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return [sp.name, sp.email, sp.phone]
+                              .join(' ')
+                              .toLowerCase()
+                              .includes(q);
+                          })
+                          .map((sp) => (
+                            <tr key={sp.id} className="hover:bg-slate-50/70">
+                              <td className="px-5 py-3.5">
+                                <div className="flex items-center gap-3">
+                                  {sp.avatarUrl ? (
+                                    <img
+                                      src={sp.avatarUrl}
+                                      alt={sp.name}
+                                      referrerPolicy="no-referrer"
+                                      className="size-10 rounded-full border border-slate-200 object-cover"
+                                    />
+                                  ) : (
+                                    <span className="flex size-10 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-slate-500">
+                                      <Users className="size-4" />
+                                    </span>
+                                  )}
+                                  <div>
+                                    <p className="font-semibold text-[#0A1628]">{sp.name}</p>
+                                    <p className="text-xs text-slate-500">
+                                      {sp.email}
+                                      {sp.phone ? ` · ${sp.phone}` : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-5 py-3.5">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  Suspended
+                                </span>
+                              </td>
+                              <td className="px-5 py-3.5 text-xs text-slate-500">
+                                {sp.createdAt ? formatDateLabel(sp.createdAt.slice(0, 10)) : '—'}
+                              </td>
+                              <td className="px-5 py-3.5 text-right">
+                                <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const businessName = window.prompt(
+                                        'Business name for the re-created provider',
+                                        `${sp.name} Studio`
+                                      );
+                                      if (businessName === null) return;
+                                      void runAdminMutation(
+                                        {
+                                          action: 'recreate_provider',
+                                          userId: sp.id,
+                                          businessName,
+                                        },
+                                        'Provider re-created. You can now resend the login password.'
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#0E63B0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                                  >
+                                    <UserPlus className="size-3" />
+                                    <span>Re-create Provider</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (
+                                        !window.confirm(
+                                          `Delete the suspended provider login for ${sp.email}? This frees the email address so a new provider can be created with it.`
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      void runAdminMutation(
+                                        { action: 'delete_suspended_provider', userId: sp.id },
+                                        'Suspended provider login deleted.'
+                                      );
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="size-3" />
+                                    <span>Delete Login</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
@@ -6485,14 +6674,30 @@ export default function AdminDashboardPage() {
                 Countries follow Settings → Countries to Serve; states, districts and landmarks follow
                 Settings → Local Addresses.
               </p>
+              {proCountry && !proCountryServed ? (
+                <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Saved country ({proCountry}) is not one of the served countries. Choose a served
+                  country to update the address.
+                </p>
+              ) : null}
+              {proCountry && proCountryEntries.length === 0 ? (
+                <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  No states or districts are configured for {proCountry} yet. Add entries in Settings
+                  {' -> '}Local Addresses.
+                </p>
+              ) : null}
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <select
                   value={proCountry}
                   onChange={(e) => {
-                    setProCountry(e.target.value);
-                    setProState('');
-                    setProDistrict('');
-                    setProLandmark('');
+                    const nextCountry = e.target.value;
+                    const firstEntry = addrEntries.find(
+                      (a) => !nextCountry || addrMatches(a.country, nextCountry)
+                    );
+                    setProCountry(nextCountry);
+                    setProState(firstEntry?.state ?? '');
+                    setProDistrict(firstEntry?.district ?? '');
+                    setProLandmark(firstEntry?.landmark ?? '');
                   }}
                   className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
@@ -6506,9 +6711,13 @@ export default function AdminDashboardPage() {
                 <select
                   value={proState}
                   onChange={(e) => {
-                    setProState(e.target.value);
-                    setProDistrict('');
-                    setProLandmark('');
+                    const nextState = e.target.value;
+                    const firstEntry = proCountryEntries.find(
+                      (a) => !nextState || addrMatches(a.state, nextState)
+                    );
+                    setProState(nextState);
+                    setProDistrict(firstEntry?.district ?? '');
+                    setProLandmark(firstEntry?.landmark ?? '');
                   }}
                   className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >
@@ -6522,8 +6731,12 @@ export default function AdminDashboardPage() {
                 <select
                   value={proDistrict}
                   onChange={(e) => {
-                    setProDistrict(e.target.value);
-                    setProLandmark('');
+                    const nextDistrict = e.target.value;
+                    const firstEntry = proStateEntries.find(
+                      (a) => !nextDistrict || addrMatches(a.district, nextDistrict)
+                    );
+                    setProDistrict(nextDistrict);
+                    setProLandmark(firstEntry?.landmark ?? '');
                   }}
                   className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
                 >

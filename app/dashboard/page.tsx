@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowDown,
   ArrowUp,
+  Banknote,
   Briefcase,
   CalendarCheck2,
   Camera,
@@ -22,8 +23,10 @@ import {
   Minus,
   Plus,
   QrCode,
+  Search,
   ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
   Wallet,
   X,
@@ -38,6 +41,7 @@ import { formatDateLabel, formatDuration, formatTime12h } from '@/lib/format';
 import type {
   BookingRecord,
   BookingStatus,
+  CashCounterSession,
   ClientCrmRecord,
   CommissionCharge,
   LocalAddressEntry,
@@ -65,6 +69,10 @@ interface ProfessionalPayload {
   sevenDaySeries: { day: string; bookings: number; revenueDollars: number }[];
   appointments: BookingRecord[];
   clients: ClientCrmRecord[];
+  cashCounter?: {
+    active: CashCounterSession | null;
+    recent: CashCounterSession[];
+  };
   reviews: ReviewRecord[];
   categories: string[];
   localAddresses: LocalAddressEntry[];
@@ -127,6 +135,44 @@ export default function ProfessionalDashboardPage() {
   const [checkoutMethod, setCheckoutMethod] = useState('card');
   const [checkoutStatus, setCheckoutStatus] = useState<BookingStatus>('completed');
   const [posAddServiceId, setPosAddServiceId] = useState('');
+  const [posDiscountDraft, setPosDiscountDraft] = useState<{
+    id: string;
+    value: string;
+  } | null>(null);
+  const [posSplitMode, setPosSplitMode] = useState(false);
+  const [posSplitRows, setPosSplitRows] = useState<Array<{ method: string; amount: string }>>([]);
+  const [posTenderInput, setPosTenderInput] = useState('');
+
+  // POS customer picker / quick customer form
+  const [posCustomerPickerOpen, setPosCustomerPickerOpen] = useState(false);
+  const [posCustomerSearch, setPosCustomerSearch] = useState('');
+  const [posCustomerForm, setPosCustomerForm] = useState<{
+    clientId?: string | null;
+    lookupEmail?: string | null;
+    name: string;
+    email: string;
+    phone: string;
+  } | null>(null);
+
+  // Cash counter state
+  const [cashOpenFloat, setCashOpenFloat] = useState('');
+  const [cashMoveType, setCashMoveType] = useState<'in' | 'out'>('in');
+  const [cashMoveAmount, setCashMoveAmount] = useState('');
+  const [cashMoveReason, setCashMoveReason] = useState('');
+  const [cashCloseCount, setCashCloseCount] = useState('');
+  const [cashCloseNotes, setCashCloseNotes] = useState('');
+  const [cashBusy, setCashBusy] = useState(false);
+
+  // Clients CRM controls
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientForm, setClientForm] = useState<{
+    clientId?: string | null;
+    lookupEmail?: string | null;
+    name: string;
+    email: string;
+    phone: string;
+    notes: string;
+  } | null>(null);
 
   // Service creation & editing
   const [newServiceName, setNewServiceName] = useState('');
@@ -170,6 +216,7 @@ export default function ProfessionalDashboardPage() {
   const [galleryUrlInput, setGalleryUrlInput] = useState('');
   const [bizDescription, setBizDescription] = useState('');
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
   const [videoUploading, setVideoUploading] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
 
@@ -265,6 +312,161 @@ export default function ProfessionalDashboardPage() {
     }
   };
 
+  // Reset POS drafts/inputs whenever a different reservation is opened.
+  const resetPosDrafts = () => {
+    setPosDiscountDraft(null);
+    setPosSplitMode(false);
+    setPosSplitRows([]);
+    setPosTenderInput('');
+    setPosCustomerPickerOpen(false);
+    setPosCustomerForm(null);
+    setPosCustomerSearch('');
+  };
+
+  const openPosForBooking = (bookingId: string) => {
+    resetPosDrafts();
+    setSelectedCheckoutId(bookingId);
+    setActiveTab('deliver');
+  };
+
+  const startService = async (bookingId: string) => {
+    await runMutation(
+      { action: 'start_service', bookingId },
+      'Service started — client is in the chair.'
+    );
+  };
+
+  const completeService = async (bookingId: string) => {
+    const res = await runMutation(
+      { action: 'complete_service', bookingId },
+      'Service completed — collect payment in POS.'
+    );
+    if (res) {
+      openPosForBooking(bookingId);
+    }
+  };
+
+  const applyPosBilling = async (
+    bookingId: string,
+    body: { discountCents?: number; taxEnabled?: boolean }
+  ) => {
+    const res = await runMutation<{ booking?: BookingRecord }>(
+      { action: 'pos_update_billing', bookingId, ...body },
+      'Bill totals updated.'
+    );
+    if (res?.booking) {
+      setPosDiscountDraft(null);
+    }
+  };
+
+  const submitClientForm = async (
+    form: {
+      clientId?: string | null;
+      lookupEmail?: string | null;
+      name: string;
+      email: string;
+      phone: string;
+      notes?: string;
+    } | null,
+    onSaved?: (client: { id?: string; name: string; email: string; phone: string }) => void
+  ) => {
+    if (!form) return;
+    const isEdit = Boolean(form.clientId || form.lookupEmail);
+    const res = await runMutation<{
+      client?: { id: string; name: string; email: string; phone: string };
+    }>(
+      isEdit
+        ? {
+            action: 'update_provider_client',
+            clientId: form.clientId ?? undefined,
+            lookupEmail: form.lookupEmail ?? undefined,
+            name: form.name,
+            email: form.email,
+            phone: form.phone,
+            notes: form.notes ?? '',
+          }
+        : {
+            action: 'create_provider_client',
+            name: form.name,
+            email: form.email,
+            phone: form.phone,
+            notes: form.notes ?? '',
+          },
+      isEdit ? 'Customer updated.' : 'Customer added.'
+    );
+    if (res?.client) onSaved?.(res.client);
+  };
+
+  const submitOpenCashCounter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCashBusy(true);
+    try {
+      const res = await runMutation(
+        {
+          action: 'open_cash_counter',
+          openingFloatCents: Math.round(Number(cashOpenFloat || 0) * 100),
+        },
+        'Cash counter opened.'
+      );
+      if (res) setCashOpenFloat('');
+    } finally {
+      setCashBusy(false);
+    }
+  };
+
+  const submitCashMovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amountCents = Math.round(Number(cashMoveAmount || 0) * 100);
+    if (!amountCents || amountCents <= 0) {
+      setError('Enter a cash amount greater than zero.');
+      return;
+    }
+    setCashBusy(true);
+    try {
+      const res = await runMutation(
+        {
+          action: 'cash_counter_movement',
+          movementType: cashMoveType,
+          amountCents,
+          reason: cashMoveReason.trim(),
+        },
+        cashMoveType === 'in' ? 'Cash in recorded.' : 'Cash out recorded.'
+      );
+      if (res) {
+        setCashMoveAmount('');
+        setCashMoveReason('');
+      }
+    } finally {
+      setCashBusy(false);
+    }
+  };
+
+  const submitCloseCashCounter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const closingCountedCents = Math.round(Number(cashCloseCount || 0) * 100);
+    if (!cashCloseCount.trim() || !Number.isFinite(closingCountedCents) || closingCountedCents < 0) {
+      setError('Enter the counted cash in the drawer before closing the counter.');
+      return;
+    }
+    setCashBusy(true);
+    try {
+      const res = await runMutation(
+        {
+          action: 'close_cash_counter',
+          closingCountedCents,
+          notes: cashCloseNotes.trim(),
+        },
+        'Cash counter closed.'
+      );
+      if (res) {
+        setCashCloseCount('');
+        setCashCloseNotes('');
+      }
+    } finally {
+      setCashBusy(false);
+    }
+  };
+
   const uploadFile = async (file: File): Promise<string> => {
     const body = new FormData();
     body.append('file', file);
@@ -285,6 +487,20 @@ export default function ProfessionalDashboardPage() {
       setMediaError(err instanceof Error ? err.message : 'Unable to upload the photo.');
     } finally {
       setAvatarUploading(false);
+    }
+  };
+
+  const handleCoverUpload = async (file: File | null) => {
+    if (!file) return;
+    setMediaError(null);
+    setCoverUploading(true);
+    try {
+      const url = await uploadFile(file);
+      await runMutation({ action: 'update_cover', coverUrl: url }, 'Cover photo updated.');
+    } catch (err) {
+      setMediaError(err instanceof Error ? err.message : 'Unable to upload the cover photo.');
+    } finally {
+      setCoverUploading(false);
     }
   };
 
@@ -408,6 +624,36 @@ export default function ProfessionalDashboardPage() {
     [deliverableQueue, selectedCheckoutId]
   );
 
+  const activeCashCounter = payload?.cashCounter?.active ?? null;
+  const recentCashCounters = payload?.cashCounter?.recent ?? [];
+  const paymentMethods =
+    payload?.provider.paymentMethods && payload.provider.paymentMethods.length > 0
+      ? payload.provider.paymentMethods
+      : ['card', 'wallet', 'cash'];
+  const serviceTaxPercent =
+    payload?.provider.taxEnabled === false ? 0 : payload?.pricingConfig.taxPercent ?? 0;
+
+  const summarizeCashCounter = (session: CashCounterSession) => {
+    let cashIn = 0;
+    let cashOut = 0;
+    let cashSales = 0;
+    for (const movement of session.movements ?? []) {
+      if (movement.type === 'in') {
+        cashIn += movement.amountCents;
+        if (movement.bookingId) cashSales += movement.amountCents;
+      } else {
+        cashOut += movement.amountCents;
+      }
+    }
+    return {
+      cashSales,
+      cashIn,
+      cashOut,
+      expectedCents: session.openingFloatCents + cashIn - cashOut,
+    };
+  };
+  const activeCounterTotals = activeCashCounter ? summarizeCashCounter(activeCashCounter) : null;
+
   const maxChartRev = useMemo(() => {
     const vals = (payload?.sevenDaySeries ?? []).map((d) => d.revenueDollars);
     return Math.max(100, ...vals);
@@ -461,6 +707,73 @@ export default function ProfessionalDashboardPage() {
       ).sort(),
     [addrEntries, bizCountry, bizState, bizDistrict]
   );
+
+  // POS billing helpers
+  const posSubtotalCents = selectedDeliverable?.subtotalCents ?? 0;
+  const posDiscountCents = selectedDeliverable?.discountCents ?? 0;
+  const posTaxEnabled = selectedDeliverable?.taxEnabled ?? true;
+  const posDiscountValue =
+    selectedDeliverable && posDiscountDraft?.id === selectedDeliverable.id
+      ? posDiscountDraft.value
+      : posDiscountCents
+        ? String(posDiscountCents / 100)
+        : '';
+  const posPlatformFeeCents = selectedDeliverable?.platformFeeCents ?? 0;
+  const posTaxCents = selectedDeliverable?.taxCents ?? 0;
+  const posTotalDueCents = selectedDeliverable?.priceCents ?? 0;
+  const posSplitAllocatedCents = posSplitRows.reduce(
+    (sum, row) => sum + Math.round(Number(row.amount || 0) * 100),
+    0
+  );
+  const posSplitRemainingCents = posTotalDueCents - posSplitAllocatedCents;
+  const posCashPortionCents = posSplitMode
+    ? posSplitRows
+        .filter((row) => row.method === 'cash')
+        .reduce((sum, row) => sum + Math.round(Number(row.amount || 0) * 100), 0)
+    : checkoutMethod === 'cash'
+      ? posTotalDueCents
+      : 0;
+  const posTenderCents = posTenderInput.trim() ? Math.round(Number(posTenderInput) * 100) : 0;
+  const posChangeDueCents =
+    posCashPortionCents > 0 ? Math.max(0, posTenderCents - posCashPortionCents) : 0;
+  const posClientQuery = posCustomerSearch.trim().toLowerCase();
+  const posClientsFiltered = (payload?.clients ?? []).filter((client) => {
+    if (!posClientQuery) return true;
+    return [client.name, client.email, client.phone].join(' ').toLowerCase().includes(posClientQuery);
+  });
+  const crmClientsFiltered = (payload?.clients ?? []).filter((client) => {
+    const q = clientSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [client.name, client.email, client.phone, client.notes]
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const assignPosCustomer = async (client: {
+    clientId?: string | null;
+    name: string;
+    email: string;
+    phone: string;
+  }) => {
+    if (!selectedDeliverable) return;
+    const res = await runMutation(
+      {
+        action: 'pos_set_customer',
+        bookingId: selectedDeliverable.id,
+        clientId: client.clientId ?? undefined,
+        name: client.name,
+        email: client.email,
+        phone: client.phone,
+      },
+      `Customer set to ${client.name}.`
+    );
+    if (res) {
+      setPosCustomerPickerOpen(false);
+      setPosCustomerForm(null);
+      setPosCustomerSearch('');
+    }
+  };
 
   return (
     <WorkspaceShell
@@ -653,6 +966,87 @@ export default function ProfessionalDashboardPage() {
                   </div>
                 </section>
               </div>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Active Queue &amp; Service Workflow
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Start the service when the client is seated, mark it complete, then collect
+                      payment in POS.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0E63B0]">
+                    {deliverableQueue.length} active
+                  </span>
+                </div>
+                {deliverableQueue.length === 0 ? (
+                  <p className="mt-4 text-sm text-slate-500">
+                    No active queued reservations right now.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-2.5">
+                    {deliverableQueue.map((bk) => {
+                      const started = Boolean(bk.serviceStartedAt);
+                      const serviceDone = Boolean(bk.serviceCompletedAt);
+                      return (
+                        <div
+                          key={bk.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#0A1628]">
+                              <span className="mr-2 font-mono text-xs text-[#0E63B0]">
+                                #{bk.queueOrder || 1}
+                              </span>
+                              {bk.customerName}
+                            </p>
+                            <p className="text-xs text-slate-600">
+                              {bk.serviceName} · {formatMoney(bk.priceCents, bk.currency || currency)}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {serviceDone
+                                ? 'Service complete — ready for POS billing'
+                                : started
+                                  ? 'In service (in chair)'
+                                  : `Waiting · ${bk.status.replace('_', ' ')}`}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!started && (
+                              <button
+                                type="button"
+                                onClick={() => void startService(bk.id)}
+                                className="rounded-lg bg-[#0A1628] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                              >
+                                Start Service
+                              </button>
+                            )}
+                            {started && !serviceDone && (
+                              <button
+                                type="button"
+                                onClick={() => void completeService(bk.id)}
+                                className="rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0f766e]"
+                              >
+                                Service Complete
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openPosForBooking(bk.id)}
+                              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                            >
+                              {serviceDone ? 'Go to POS' : 'Open in POS'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -797,10 +1191,7 @@ export default function ProfessionalDashboardPage() {
                                 {isActive && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setSelectedCheckoutId(bk.id);
-                                      setActiveTab('deliver');
-                                    }}
+                                    onClick={() => openPosForBooking(bk.id)}
                                     className="rounded-md bg-[#0E63B0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
                                   >
                                     Open in POS
@@ -824,22 +1215,22 @@ export default function ProfessionalDashboardPage() {
                                     Confirm
                                   </button>
                                 )}
-                                {bk.status === 'confirmed' && (
+                                {isActive && !bk.serviceStartedAt && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      void runMutation(
-                                        {
-                                          action: 'update_booking_status',
-                                          bookingId: bk.id,
-                                          status: 'checked_in',
-                                        },
-                                        'Client checked in.'
-                                      )
-                                    }
-                                    className="rounded-md bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white"
+                                    onClick={() => void startService(bk.id)}
+                                    className="rounded-md bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0E63B0]"
                                   >
-                                    Check In
+                                    Start Service
+                                  </button>
+                                )}
+                                {isActive && bk.serviceStartedAt && !bk.serviceCompletedAt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void completeService(bk.id)}
+                                    className="rounded-md bg-[#0D9488] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0f766e]"
+                                  >
+                                    Service Complete
                                   </button>
                                 )}
                                 {isActive && (
@@ -873,57 +1264,381 @@ export default function ProfessionalDashboardPage() {
           )}
 
           {activeTab === 'deliver' && (
-            <div className="grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
-              {/* Left: Active Queued Reservations */}
-              <section className="rounded-xl border border-slate-200 bg-white p-6">
-                <h2 className="text-base font-semibold text-[#0A1628]">Active Reservation Queue</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Select an ongoing reservation to modify services in Point of Sale and collect payment.
-                </p>
-                {deliverableQueue.length === 0 ? (
-                  <p className="mt-4 text-sm text-slate-500">
-                    All scheduled appointments have been delivered.
-                  </p>
-                ) : (
-                  <div className="mt-4 space-y-2.5">
-                    {deliverableQueue.map((bk) => {
-                      const active = selectedDeliverable?.id === bk.id;
-                      return (
-                        <button
-                          key={bk.id}
-                          type="button"
-                          onClick={() => setSelectedCheckoutId(bk.id)}
-                          className={`flex w-full items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors ${
-                            active
-                              ? 'border-[#0E63B0] bg-sky-50/60'
-                              : 'border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#0A1628]">
-                              <span className="mr-2 font-mono text-xs text-[#0E63B0]">
-                                #{bk.queueOrder || 1}
-                              </span>
-                              {bk.customerName}
-                            </p>
-                            <p className="mt-0.5 truncate text-xs text-slate-600">{bk.serviceName}</p>
-                            <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                              {formatDateLabel(bk.date)} at {formatTime12h(bk.time)} ·{' '}
-                              <span className="capitalize">{bk.status.replace('_', ' ')}</span> · ~
-                              {bk.queueMinutes}m wait
-                            </p>
-                          </div>
-                          <span className="shrink-0 font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
-                            {formatMoney(bk.priceCents, bk.currency || currency)}
-                          </span>
-                        </button>
-                      );
-                    })}
+            <>
+              {/* Cash Counter */}
+              <section className="mb-6 rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[#0A1628]">
+                      <Banknote className="size-4 text-[#0E63B0]" />
+                      <span>Cash Counter</span>
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Open a counter for your shift to track cash sales, cash in/out movements and
+                      the closing count.
+                    </p>
                   </div>
+                  {!activeCashCounter && (
+                    <form
+                      onSubmit={(e) => void submitOpenCashCounter(e)}
+                      className="flex flex-wrap items-end gap-2"
+                    >
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Opening Float ({currency})
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={cashOpenFloat}
+                          onChange={(e) => setCashOpenFloat(e.target.value)}
+                          placeholder="0.00"
+                          className="mt-1 h-9 w-32 rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={cashBusy}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0A1628] px-3.5 text-xs font-semibold text-white hover:bg-[#0E63B0] disabled:opacity-60"
+                      >
+                        <CheckCircle2 className="size-3.5" />
+                        <span>{cashBusy ? 'Opening…' : 'Open Cash Counter'}</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+
+                {activeCashCounter && activeCounterTotals ? (
+                  <div className="mt-4 space-y-4">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Opened
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-[#0A1628]">
+                          {new Date(activeCashCounter.openedAt).toLocaleString()}
+                        </p>
+                        <p className="text-[10px] text-slate-500">{activeCashCounter.openedBy}</p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Opening Float
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
+                          {formatMoney(activeCashCounter.openingFloatCents, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Cash Sales
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-emerald-700 tabular-nums">
+                          {formatMoney(activeCounterTotals.cashSales, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Cash In
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-emerald-700 tabular-nums">
+                          {formatMoney(activeCounterTotals.cashIn, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Cash Out
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-red-700 tabular-nums">
+                          {formatMoney(activeCounterTotals.cashOut, currency)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Expected in Drawer
+                        </p>
+                        <p className="mt-1 font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
+                          {formatMoney(activeCounterTotals.expectedCents, currency)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      <form
+                        onSubmit={(e) => void submitCashMovement(e)}
+                        className="rounded-xl border border-slate-200 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCashMoveType('in')}
+                            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                              cashMoveType === 'in'
+                                ? 'bg-emerald-600 text-white'
+                                : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            Cash In
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCashMoveType('out')}
+                            className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                              cashMoveType === 'out'
+                                ? 'bg-red-600 text-white'
+                                : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            Cash Out
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-[1fr_120px] gap-2">
+                          <input
+                            type="text"
+                            value={cashMoveReason}
+                            onChange={(e) => setCashMoveReason(e.target.value)}
+                            placeholder="Reason (e.g. Petty cash, float top-up)"
+                            className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={cashMoveAmount}
+                            onChange={(e) => setCashMoveAmount(e.target.value)}
+                            placeholder="Amount"
+                            className="h-9 rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={cashBusy}
+                          className="h-9 w-full rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0] disabled:opacity-60"
+                        >
+                          Record Cash {cashMoveType === 'in' ? 'In' : 'Out'}
+                        </button>
+                      </form>
+
+                      <form
+                        onSubmit={(e) => void submitCloseCashCounter(e)}
+                        className="rounded-xl border border-slate-200 p-3.5 space-y-2.5"
+                      >
+                        <p className="text-xs font-semibold text-[#0A1628]">Close Cash Counter</p>
+                        <div className="grid grid-cols-[1fr_140px] gap-2">
+                          <input
+                            type="text"
+                            value={cashCloseNotes}
+                            onChange={(e) => setCashCloseNotes(e.target.value)}
+                            placeholder="Closing notes (optional)"
+                            className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={cashCloseCount}
+                            onChange={(e) => setCashCloseCount(e.target.value)}
+                            placeholder="Counted cash"
+                            className="h-9 rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={cashBusy}
+                          className="h-9 w-full rounded-lg border border-red-200 px-3 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
+                        >
+                          Close &amp; Reconcile
+                        </button>
+                        <p className="text-[11px] text-slate-500">
+                          Expected in drawer:{' '}
+                          <span className="font-mono font-semibold text-[#0A1628]">
+                            {formatMoney(activeCounterTotals.expectedCents, currency)}
+                          </span>{' '}
+                          — the difference is calculated when you close.
+                        </p>
+                      </form>
+                    </div>
+
+                    {activeCashCounter.movements.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          Counter Movements
+                        </p>
+                        <div className="mt-2 max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+                          {[...activeCashCounter.movements]
+                            .reverse()
+                            .slice(0, 20)
+                            .map((mv) => (
+                              <div
+                                key={mv.id}
+                                className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                              >
+                                <div>
+                                  <span
+                                    className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      mv.type === 'in'
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-red-50 text-red-700'
+                                    }`}
+                                  >
+                                    {mv.type === 'in' ? 'IN' : 'OUT'}
+                                  </span>
+                                  <span className="text-slate-700">{mv.reason}</span>
+                                  <span className="ml-1.5 text-[10px] text-slate-400">
+                                    {new Date(mv.createdAt).toLocaleTimeString()}
+                                  </span>
+                                </div>
+                                <span
+                                  className={`font-mono font-semibold tabular-nums ${
+                                    mv.type === 'in' ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {mv.type === 'in' ? '+' : '−'}
+                                  {formatMoney(mv.amountCents, currency)}
+                                </span>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  recentCashCounters.filter((session) => session.status === 'closed').length > 0 && (
+                    <div className="mt-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        Recent Closed Counters
+                      </p>
+                      {recentCashCounters
+                        .filter((session) => session.status === 'closed')
+                        .slice(0, 3)
+                        .map((session) => {
+                          const summary = summarizeCashCounter(session);
+                          const counted = session.closingCountedCents ?? 0;
+                          const difference = counted - summary.expectedCents;
+                          return (
+                            <div
+                              key={session.id}
+                              className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 py-2 text-xs"
+                            >
+                              <span className="text-slate-600">
+                                {new Date(session.closedAt || session.openedAt).toLocaleString()} ·{' '}
+                                {session.closedBy}
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-600">
+                                Expected {formatMoney(summary.expectedCents, currency)} · Counted{' '}
+                                {formatMoney(counted, currency)} ·{' '}
+                                <span
+                                  className={`font-semibold ${
+                                    difference === 0
+                                      ? 'text-emerald-700'
+                                      : difference > 0
+                                        ? 'text-amber-700'
+                                        : 'text-red-700'
+                                  }`}
+                                >
+                                  {difference === 0
+                                    ? 'Balanced'
+                                    : `${difference > 0 ? 'Over' : 'Short'} ${formatMoney(Math.abs(difference), currency)}`}
+                                </span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )
                 )}
               </section>
 
-              {/* Right: Dedicated Point of Sale Terminal */}
+              <div className="grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
+                {/* Left: Active Queued Reservations */}
+                <section className="rounded-xl border border-slate-200 bg-white p-6">
+                  <h2 className="text-base font-semibold text-[#0A1628]">Active Reservation Queue</h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Select an ongoing reservation to modify services in Point of Sale and collect payment.
+                  </p>
+                  {deliverableQueue.length === 0 ? (
+                    <p className="mt-4 text-sm text-slate-500">
+                      All scheduled appointments have been delivered.
+                    </p>
+                  ) : (
+                    <div className="mt-4 space-y-2.5">
+                      {deliverableQueue.map((bk) => {
+                        const active = selectedDeliverable?.id === bk.id;
+                        const started = Boolean(bk.serviceStartedAt);
+                        const serviceDone = Boolean(bk.serviceCompletedAt);
+                        return (
+                          <div
+                            key={bk.id}
+                            className={`rounded-xl border p-4 text-left transition-colors ${
+                              active
+                                ? 'border-[#0E63B0] bg-sky-50/60'
+                                : 'border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openPosForBooking(bk.id)}
+                              className="flex w-full items-center justify-between gap-3 text-left"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[#0A1628]">
+                                  <span className="mr-2 font-mono text-xs text-[#0E63B0]">
+                                    #{bk.queueOrder || 1}
+                                  </span>
+                                  {bk.customerName}
+                                </p>
+                                <p className="mt-0.5 truncate text-xs text-slate-600">
+                                  {bk.serviceName}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                                  {formatDateLabel(bk.date)} at {formatTime12h(bk.time)} ·{' '}
+                                  <span className="capitalize">
+                                    {serviceDone
+                                      ? 'service complete'
+                                      : started
+                                        ? 'in service'
+                                        : bk.status.replace('_', ' ')}
+                                  </span>{' '}
+                                  · ~{bk.queueMinutes}m wait
+                                </p>
+                              </div>
+                              <span className="shrink-0 font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
+                                {formatMoney(bk.priceCents, bk.currency || currency)}
+                              </span>
+                            </button>
+                            <div className="mt-2.5 flex flex-wrap gap-1.5">
+                              {!started && (
+                                <button
+                                  type="button"
+                                  onClick={() => void startService(bk.id)}
+                                  className="rounded-lg bg-[#0A1628] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                                >
+                                  Start Service
+                                </button>
+                              )}
+                              {started && !serviceDone && (
+                                <button
+                                  type="button"
+                                  onClick={() => void completeService(bk.id)}
+                                  className="rounded-lg bg-[#0D9488] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0f766e]"
+                                >
+                                  Service Complete
+                                </button>
+                              )}
+                              {serviceDone && (
+                                <span className="inline-flex items-center rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                                  Ready for billing
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Right: Dedicated Point of Sale Terminal */}
               <section className="rounded-xl border border-slate-200 bg-white p-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                   <div>
@@ -941,16 +1656,184 @@ export default function ProfessionalDashboardPage() {
 
                 {selectedDeliverable ? (
                   <div className="mt-4 space-y-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3.5 text-xs">
-                      <div>
-                        <p className="font-semibold text-[#0A1628]">{selectedDeliverable.customerName}</p>
-                        <p className="text-slate-500">
-                          {selectedDeliverable.customerEmail} · {selectedDeliverable.customerPhone}
-                        </p>
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3.5 text-xs">
+                        <div>
+                          <p className="font-semibold text-[#0A1628]">
+                            {selectedDeliverable.customerName}
+                          </p>
+                          <p className="text-slate-500">
+                            {selectedDeliverable.customerEmail} · {selectedDeliverable.customerPhone}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded-md bg-white px-2 py-1 font-semibold capitalize text-[#0E63B0] border border-slate-200">
+                            {selectedDeliverable.status.replace('_', ' ')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPosCustomerPickerOpen((prev) => !prev);
+                              setPosCustomerForm(null);
+                            }}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-100"
+                          >
+                            {posCustomerPickerOpen ? 'Close' : 'Change / New Customer'}
+                          </button>
+                        </div>
                       </div>
-                      <span className="rounded-md bg-white px-2.5 py-1 font-semibold capitalize text-[#0E63B0] border border-slate-200">
-                        {selectedDeliverable.status.replace('_', ' ')}
-                      </span>
+
+                      {posCustomerPickerOpen && (
+                        <div className="rounded-xl border border-slate-200 p-3.5 space-y-3 text-xs">
+                          {posCustomerForm ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const form = posCustomerForm;
+                                void submitClientForm(form, async (client) => {
+                                  if (!client.id) return;
+                                  await assignPosCustomer({
+                                    clientId: client.id,
+                                    name: client.name,
+                                    email: client.email,
+                                    phone: client.phone,
+                                  });
+                                });
+                              }}
+                              className="space-y-2.5"
+                            >
+                              <p className="font-semibold text-[#0A1628]">
+                                {posCustomerForm.clientId || posCustomerForm.lookupEmail
+                                  ? 'Edit Customer'
+                                  : 'New Customer'}
+                              </p>
+                              <div className="grid gap-2 sm:grid-cols-3">
+                                <input
+                                  required
+                                  type="text"
+                                  placeholder="Name"
+                                  value={posCustomerForm.name}
+                                  onChange={(e) =>
+                                    setPosCustomerForm({ ...posCustomerForm, name: e.target.value })
+                                  }
+                                  className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs"
+                                />
+                                <input
+                                  required
+                                  type="email"
+                                  placeholder="Email"
+                                  value={posCustomerForm.email}
+                                  onChange={(e) =>
+                                    setPosCustomerForm({ ...posCustomerForm, email: e.target.value })
+                                  }
+                                  className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="Phone"
+                                  value={posCustomerForm.phone}
+                                  onChange={(e) =>
+                                    setPosCustomerForm({ ...posCustomerForm, phone: e.target.value })
+                                  }
+                                  className="h-9 rounded-lg border border-slate-200 px-2.5 text-xs"
+                                />
+                              </div>
+                              <div className="flex gap-2">
+                                <button
+                                  type="submit"
+                                  className="h-8 rounded-lg bg-[#0E63B0] px-3 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                                >
+                                  Save &amp; use customer
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPosCustomerForm(null)}
+                                  className="h-8 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div className="relative min-w-[180px] flex-1">
+                                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                                  <input
+                                    type="search"
+                                    value={posCustomerSearch}
+                                    onChange={(e) => setPosCustomerSearch(e.target.value)}
+                                    placeholder="Search customers by name, email or phone…"
+                                    className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-2.5 text-xs"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPosCustomerForm({ name: '', email: '', phone: '' })
+                                  }
+                                  className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#0A1628] px-3 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                                >
+                                  <UserPlus className="size-3.5" />
+                                  <span>New Customer</span>
+                                </button>
+                              </div>
+                              <div className="max-h-44 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                                {posClientsFiltered.length === 0 && (
+                                  <p className="px-3 py-3 text-slate-500">
+                                    No customers match your search.
+                                  </p>
+                                )}
+                                {posClientsFiltered.slice(0, 20).map((client) => (
+                                  <div
+                                    key={client.id}
+                                    className="flex items-center justify-between gap-2 px-3 py-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-[#0A1628]">{client.name}</p>
+                                      <p className="truncate text-slate-500">
+                                        {client.email}
+                                        {client.phone ? ` · ${client.phone}` : ''}
+                                      </p>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void assignPosCustomer({
+                                            clientId: client.clientId ?? null,
+                                            name: client.name,
+                                            email: client.email,
+                                            phone: client.phone,
+                                          })
+                                        }
+                                        className="rounded-md bg-[#0E63B0] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                                      >
+                                        Use
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPosCustomerForm({
+                                            clientId: client.clientId ?? null,
+                                            lookupEmail: client.email,
+                                            name: client.name,
+                                            email: client.email,
+                                            phone: client.phone,
+                                          })
+                                        }
+                                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                                      >
+                                        Edit
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Itemized Services on Bill */}
@@ -1068,99 +1951,322 @@ export default function ProfessionalDashboardPage() {
                       </div>
                     </div>
 
+                    {/* Discount & Tax */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-slate-200 p-3.5">
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Discount ({currency})
+                        </label>
+                        <div className="mt-1.5 flex gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={posDiscountValue}
+                            onChange={(e) =>
+                              setPosDiscountDraft({
+                                id: selectedDeliverable.id,
+                                value: e.target.value,
+                              })
+                            }
+                            placeholder="0.00"
+                            className="h-9 w-full rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void applyPosBilling(selectedDeliverable.id, {
+                                discountCents: Math.round(Number(posDiscountValue || 0) * 100),
+                                taxEnabled: posTaxEnabled,
+                              })
+                            }
+                            className="h-9 shrink-0 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 p-3.5">
+                        <label className="block text-xs font-semibold text-slate-600">Tax</label>
+                        <label className="mt-2 flex items-center gap-2 text-xs text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={posTaxEnabled}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              void applyPosBilling(selectedDeliverable.id, {
+                                discountCents: Math.round(Number(posDiscountValue || 0) * 100),
+                                taxEnabled: next,
+                              });
+                            }}
+                          />
+                          Apply tax ({serviceTaxPercent}%) to this bill
+                        </label>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Tax is calculated on the discounted subtotal.
+                        </p>
+                      </div>
+                    </div>
+
                     {/* Totals breakdown */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1.5 text-xs">
                       <div className="flex justify-between text-slate-600">
                         <span>Services Subtotal</span>
                         <span className="font-mono tabular-nums">
-                          {formatMoney(
-                            selectedDeliverable.subtotalCents || selectedDeliverable.priceCents,
-                            selectedDeliverable.currency || currency
-                          )}
+                          {formatMoney(posSubtotalCents, selectedDeliverable.currency || currency)}
                         </span>
                       </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Flat Platform Charge</span>
-                        <span className="font-mono tabular-nums">
-                          {formatMoney(
-                            selectedDeliverable.platformFeeCents ?? payload.provider.platformFeeCents ?? 0,
-                            selectedDeliverable.currency || currency
-                          )}
-                        </span>
-                      </div>
-                      {(payload.provider.taxEnabled !== false ||
-                        (selectedDeliverable.taxCents ?? 0) > 0) && (
-                        <div className="flex justify-between text-slate-600">
-                          <span>
-                            Tax (
-                            {payload.provider.taxEnabled === false
-                              ? 0
-                              : payload.pricingConfig.taxPercent}
-                            %)
-                          </span>
+                      {posDiscountCents > 0 && (
+                        <div className="flex justify-between text-emerald-700">
+                          <span>Discount</span>
                           <span className="font-mono tabular-nums">
-                            {formatMoney(
-                              selectedDeliverable.taxCents ?? 0,
-                              selectedDeliverable.currency || currency
-                            )}
+                            −{formatMoney(posDiscountCents, selectedDeliverable.currency || currency)}
                           </span>
                         </div>
                       )}
+                      <div className="flex justify-between text-slate-600">
+                        <span>Flat Platform Charge</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(posPlatformFeeCents, selectedDeliverable.currency || currency)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Tax ({posTaxEnabled ? serviceTaxPercent : 0}%)</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMoney(posTaxCents, selectedDeliverable.currency || currency)}
+                        </span>
+                      </div>
                       <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-semibold text-[#0A1628]">
                         <span>Total Due</span>
                         <span className="font-mono tabular-nums">
-                          {formatMoney(
-                            selectedDeliverable.priceCents,
-                            selectedDeliverable.currency || currency
-                          )}
+                          {formatMoney(posTotalDueCents, selectedDeliverable.currency || currency)}
                         </span>
                       </div>
                     </div>
 
-                    {/* Payment Method & Target Status */}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
+                    {/* Payment Methods: single or split, tender & status */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="block text-xs font-semibold text-slate-600">
                           Payment Method
                         </label>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {(payload.provider.paymentMethods ?? ['card', 'wallet', 'cash']).map(
-                            (method) => (
-                              <button
-                                key={method}
-                                type="button"
-                                onClick={() => setCheckoutMethod(method)}
-                                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold capitalize ${
-                                  checkoutMethod === method
-                                    ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
-                                    : 'border-slate-200 text-slate-600'
-                                }`}
-                              >
-                                {method.replace('_', ' ')}
-                              </button>
-                            )
-                          )}
+                        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setPosSplitMode(false)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                              !posSplitMode ? 'bg-white text-[#0A1628] shadow-xs' : 'text-slate-600'
+                            }`}
+                          >
+                            Single
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPosSplitMode(true);
+                              setPosSplitRows((prev) =>
+                                prev.length > 0
+                                  ? prev
+                                  : [
+                                      {
+                                        method: checkoutMethod,
+                                        amount: (posTotalDueCents / 100).toFixed(2),
+                                      },
+                                      {
+                                        method:
+                                          checkoutMethod === 'cash'
+                                            ? paymentMethods[0] ?? 'card'
+                                            : 'cash',
+                                        amount: '',
+                                      },
+                                    ]
+                              );
+                            }}
+                            className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                              posSplitMode ? 'bg-white text-[#0A1628] shadow-xs' : 'text-slate-600'
+                            }`}
+                          >
+                            Split Payment
+                          </button>
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600">
-                          Completion Status
-                        </label>
-                        <select
-                          value={checkoutStatus}
-                          onChange={(e) => setCheckoutStatus(e.target.value as BookingStatus)}
-                          className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold"
-                        >
-                          <option value="completed">Completed &amp; Paid</option>
-                          <option value="checked_in">Checked In (In Chair)</option>
-                        </select>
+                      {!posSplitMode ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {paymentMethods.map((method) => (
+                            <button
+                              key={method}
+                              type="button"
+                              onClick={() => setCheckoutMethod(method)}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold capitalize ${
+                                checkoutMethod === method
+                                  ? 'border-[#0E63B0] bg-sky-50 text-[#0E63B0]'
+                                  : 'border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {method.replace('_', ' ')}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+                          {posSplitRows.map((row, idx) => (
+                            <div key={idx} className="flex items-center gap-2">
+                              <select
+                                value={row.method}
+                                onChange={(e) =>
+                                  setPosSplitRows((rows) =>
+                                    rows.map((item, i) =>
+                                      i === idx ? { ...item, method: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs capitalize"
+                              >
+                                {paymentMethods.map((method) => (
+                                  <option key={method} value={method}>
+                                    {method.replace('_', ' ')}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={row.amount}
+                                onChange={(e) =>
+                                  setPosSplitRows((rows) =>
+                                    rows.map((item, i) =>
+                                      i === idx ? { ...item, amount: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                placeholder="Amount"
+                                className="h-9 w-28 rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                              />
+                              <button
+                                type="button"
+                                title="Remove payment row"
+                                onClick={() =>
+                                  setPosSplitRows((rows) => rows.filter((_, i) => i !== idx))
+                                }
+                                className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:border-red-200 hover:text-red-600"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPosSplitRows((rows) => [
+                                  ...rows,
+                                  { method: paymentMethods[0] ?? 'cash', amount: '' },
+                                ])
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 font-semibold text-[#0A1628] hover:bg-slate-50"
+                            >
+                              <Plus className="size-3" />
+                              <span>Add payment row</span>
+                            </button>
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                posSplitRemainingCents === 0
+                                  ? 'text-emerald-700'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {posSplitRemainingCents === 0
+                                ? 'Fully allocated'
+                                : posSplitRemainingCents > 0
+                                  ? `Remaining ${formatMoney(posSplitRemainingCents, currency)}`
+                                  : `Over by ${formatMoney(Math.abs(posSplitRemainingCents), currency)}`}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {posCashPortionCents > 0 && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                          <label className="block font-semibold text-slate-600">
+                            Tender Amount — Cash ({currency})
+                          </label>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={posTenderInput}
+                              onChange={(e) => setPosTenderInput(e.target.value)}
+                              placeholder={(posCashPortionCents / 100).toFixed(2)}
+                              className="h-9 w-36 rounded-lg border border-slate-200 px-2.5 font-mono text-xs"
+                            />
+                            <span className="font-mono font-semibold text-[#0A1628] tabular-nums">
+                              Cash due {formatMoney(posCashPortionCents, currency)}
+                            </span>
+                            {posTenderCents >= posCashPortionCents && (
+                              <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                                Change {formatMoney(posChangeDueCents, currency)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Completion Status
+                          </label>
+                          <select
+                            value={checkoutStatus}
+                            onChange={(e) => setCheckoutStatus(e.target.value as BookingStatus)}
+                            className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold"
+                          >
+                            <option value="completed">Completed &amp; Paid</option>
+                            <option value="checked_in">Checked In (In Chair)</option>
+                          </select>
+                        </div>
+                        <div className="rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-500">
+                          {activeCashCounter
+                            ? 'Cash counter open — cash payments are tallied automatically.'
+                            : 'No cash counter is open. Open one above to track cash sales.'}
+                        </div>
                       </div>
                     </div>
 
                     <button
                       type="button"
                       onClick={async () => {
+                        if (posSplitMode) {
+                          if (posSplitRemainingCents !== 0) {
+                            setError(
+                              posSplitRemainingCents > 0
+                                ? `Split payments are short by ${formatMoney(posSplitRemainingCents, currency)}.`
+                                : `Split payments exceed the total due by ${formatMoney(Math.abs(posSplitRemainingCents), currency)}.`
+                            );
+                            return;
+                          }
+                        }
+                        if (
+                          posCashPortionCents > 0 &&
+                          posTenderInput.trim() !== '' &&
+                          posTenderCents < posCashPortionCents
+                        ) {
+                          setError(
+                            `Cash tendered is less than the cash due (${formatMoney(posCashPortionCents, currency)}).`
+                          );
+                          return;
+                        }
+                        const payments = posSplitMode
+                          ? posSplitRows
+                              .map((row) => ({
+                                method: row.method,
+                                amountCents: Math.round(Number(row.amount || 0) * 100),
+                              }))
+                              .filter((row) => row.amountCents > 0)
+                          : undefined;
                         const res = await runMutation<{
                           queueNotification?: {
                             notifiedBooking: BookingRecord | null;
@@ -1176,9 +2282,17 @@ export default function ProfessionalDashboardPage() {
                             bookingId: selectedDeliverable.id,
                             paymentMethod: checkoutMethod,
                             status: checkoutStatus,
+                            payments,
+                            tenderCents:
+                              posCashPortionCents > 0 && posTenderInput.trim() !== ''
+                                ? posTenderCents
+                                : undefined,
                           },
                           'Billing completed!'
                         );
+                        if (res) {
+                          resetPosDrafts();
+                        }
                         if (res?.queueNotification?.notifiedBooking) {
                           setQueueAlert({
                             customerName: res.queueNotification.notifiedBooking.customerName,
@@ -1200,8 +2314,9 @@ export default function ProfessionalDashboardPage() {
                     Select an ongoing reservation from the queue to open POS billing.
                   </p>
                 )}
-              </section>
-            </div>
+                </section>
+              </div>
+            </>
           )}
 
           {activeTab === 'commission' && (() => {
@@ -1726,8 +2841,110 @@ export default function ProfessionalDashboardPage() {
 
           {activeTab === 'clients' && (
             <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-              <div className="border-b border-slate-200 p-5">
-                <h2 className="text-base font-semibold text-[#0A1628]">Clients Directory</h2>
+              <div className="space-y-4 border-b border-slate-200 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">Clients Directory</h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Manage your customers — add new ones, edit contact details, and search by
+                      name, email or phone.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setClientForm({ name: '', email: '', phone: '', notes: '' })}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                  >
+                    <UserPlus className="size-3.5" />
+                    <span>Add Customer</span>
+                  </button>
+                </div>
+                <div className="relative max-w-sm">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Search customers by name, email or phone…"
+                    aria-label="Search customers"
+                    className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-3 text-xs"
+                  />
+                </div>
+                {clientForm && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const form = clientForm;
+                      void submitClientForm(form, () => setClientForm(null));
+                    }}
+                    className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold text-[#0A1628]">
+                        {clientForm.clientId || clientForm.lookupEmail
+                          ? 'Edit Customer'
+                          : 'Add New Customer'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setClientForm(null)}
+                        aria-label="Close customer form"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <input
+                        required
+                        type="text"
+                        placeholder="Name"
+                        value={clientForm.name}
+                        onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                      />
+                      <input
+                        required
+                        type="email"
+                        placeholder="Email"
+                        value={clientForm.email}
+                        onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Phone"
+                        value={clientForm.phone}
+                        onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Notes (optional)"
+                        value={clientForm.notes}
+                        onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setClientForm(null)}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 rounded-lg bg-[#0E63B0] px-4 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                      >
+                        {clientForm.clientId || clientForm.lookupEmail
+                          ? 'Save Changes'
+                          : 'Add Customer'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
@@ -1738,10 +2955,18 @@ export default function ProfessionalDashboardPage() {
                       <th className="px-5 py-3 text-right">Visits</th>
                       <th className="px-5 py-3 text-right">Lifetime Spend</th>
                       <th className="px-5 py-3 text-right">Last Visit</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {payload.clients.map((c) => (
+                    {crmClientsFiltered.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-10 text-center text-sm text-slate-500">
+                          No customers match your search.
+                        </td>
+                      </tr>
+                    )}
+                    {crmClientsFiltered.map((c) => (
                       <tr key={c.id} className="hover:bg-slate-50/70">
                         <td className="px-5 py-3.5">
                           <p className="font-semibold text-[#0A1628]">{c.name}</p>
@@ -1755,7 +2980,26 @@ export default function ProfessionalDashboardPage() {
                           {formatMoney(c.totalSpentCents, currency)}
                         </td>
                         <td className="px-5 py-3.5 text-right font-mono text-xs text-slate-600 tabular-nums">
-                          {formatDateLabel(c.lastVisitDate)}
+                          {c.lastVisitDate ? formatDateLabel(c.lastVisitDate) : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setClientForm({
+                                clientId: c.clientId ?? null,
+                                lookupEmail: c.email,
+                                name: c.name,
+                                email: c.email,
+                                phone: c.phone,
+                                notes: c.notes,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                          >
+                            <Edit3 className="size-3" />
+                            <span>Edit</span>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -1873,6 +3117,28 @@ export default function ProfessionalDashboardPage() {
                 }}
                 className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
               >
+                <div className="relative h-40 w-full overflow-hidden rounded-xl border border-slate-200 bg-[#0A1628]">
+                  <img
+                    src={payload.provider.coverUrl || payload.provider.avatarUrl}
+                    alt={`${payload.provider.businessName} cover`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                  <label
+                    title="Upload cover photo"
+                    className="absolute right-3 top-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#0A1628]/75 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur hover:bg-[#0A1628]"
+                  >
+                    <Camera className="size-3.5" />
+                    <span>{coverUploading ? 'Uploading cover…' : 'Change Cover Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="sr-only"
+                      disabled={coverUploading}
+                      onChange={(e) => void handleCoverUpload(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                </div>
                 <div className="flex items-center gap-4 border-b border-slate-100 pb-4">
                   <div className="relative">
                     <img

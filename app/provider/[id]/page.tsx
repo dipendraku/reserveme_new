@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { Calendar, Clock, Globe, Images, MapPin, MessageCircle, Navigation, Phone, PlayCircle, Star } from 'lucide-react';
+import { ProviderServicesList, type ProviderServiceRow } from '@/components/provider-services-list';
 import { ProviderSharePanel } from '@/components/provider-share-panel';
 import { ShareProviderButton } from '@/components/share-provider';
 import { googleMapsDirectionsUrl, providerContactLinks } from '@/lib/contact-links';
@@ -120,6 +121,19 @@ export default async function ProviderProfilePage({
   };
   const bookingPath = `/book?provider=${encodeURIComponent(provider.id)}`;
   const bookingHref = bookingHrefFor();
+  const waitLabel = `~${provider.averageWaitMinutes || 10} min wait`;
+  const serviceRows: ProviderServiceRow[] = provider.services.map((srv) => ({
+    id: srv.id,
+    name: srv.name,
+    description: srv.description,
+    category: srv.category,
+    durationLabel: formatDuration(srv.durationMin),
+    waitLabel,
+    priceLabel: formatPriceForViewer(srv.priceCents, priceView),
+    priceCents: srv.priceCents,
+    durationMin: srv.durationMin,
+    bookHref: provider.bookingEnabled ? bookingHrefFor(srv.id) : null,
+  }));
 
   const localBusinessJsonLd = {
     '@context': 'https://schema.org',
@@ -442,47 +456,13 @@ export default async function ProviderProfilePage({
         )}
 
         {/* Services List */}
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-semibold text-[#0A1628]">
-              Services &amp; Pricing ({priceView.currency})
-            </h2>
-            <span className="text-xs text-slate-500">
-              Accepted: {provider.paymentMethods.map((m) => m.replace('_', ' ')).join(', ')}
-            </span>
-          </div>
-          <div className="mt-4 divide-y divide-slate-100">
-            {provider.services.map((srv) => (
-              <div key={srv.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
-                <div>
-                  <p className="text-sm font-semibold text-[#0A1628]">{srv.name}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{srv.description}</p>
-                  <p className="mt-1 inline-flex items-center gap-2 font-mono text-xs text-slate-500 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="size-3" />
-                      {formatDuration(srv.durationMin)}
-                    </span>
-                    <span>·</span>
-                    <span>~{provider.averageWaitMinutes || 10} min wait</span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-sm font-semibold text-[#0A1628] tabular-nums">
-                    {formatPriceForViewer(srv.priceCents, priceView)}
-                  </span>
-                  {provider.bookingEnabled && (
-                    <Link
-                      href={bookingHrefFor(srv.id)}
-                      className="inline-flex h-9 items-center rounded-lg bg-[#0A1628] px-3.5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
-                    >
-                      Book Now
-                    </Link>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        <ProviderServicesList
+          services={serviceRows}
+          currency={priceView.currency}
+          providerCurrency={priceView.providerCurrency}
+          converted={priceView.converted}
+          acceptedPayments={provider.paymentMethods.map((m) => m.replace('_', ' ')).join(', ')}
+        />
 
         {/* Ratings & Reviews */}
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">

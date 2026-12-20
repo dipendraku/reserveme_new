@@ -184,8 +184,8 @@ There is **no middleware** and no signed session token. Route protection is UI-l
   users, passwordHashes, professionals, bookings, reviews,
   emailLogs, whatsappLogs, savedProvidersByCustomer,
   subscriptionPlans, providerSubscriptions, auditLogs,
-  commissionConfigs, commissionCharges, twoFactorSecrets,
-  settings, blogs, version
+  commissionConfigs, commissionCharges, cashCounters, providerClients,
+  twoFactorSecrets, settings, blogs, version
 }
 ```
 
@@ -203,7 +203,7 @@ Key helpers (reuse these instead of re-implementing business rules):
 
 | Helper | Purpose |
 | --- | --- |
-| `computeBookingTotals(lineItems, platformFeeCents, taxPercent)` | subtotal + flat platform fee + tax; returns cents |
+| `computeBookingTotals(lineItems, platformFeeCents, taxPercent, { discountCents? })` | subtotal − discount + flat platform fee + tax (on the discounted subtotal); returns cents |
 | `chargeCustomerWallet` / `creditCustomerWallet` | wallet debit/top-up + transaction records |
 | `computeAvailableSlots(provider, date, durationMin)` | 30-minute steps inside `weeklyHours`, excludes existing non-cancelled bookings |
 | `updateBookingStatus(id, status, extras)` | status/payment/date/time updates + Supabase sync |
@@ -286,8 +286,8 @@ Helper functions live in `lib/store.server.ts`: `getServedCountries`, `findServe
 | `/provider/[id]` | Server, dynamic | Profile, availability dot, gallery, services, rating breakdown, published reviews/replies, `LocalBusiness` JSON-LD, per-provider metadata, scan-to-book QR card, **“Get Direction”** (Google Maps directions deep link built from the profile's latitude/longitude, falling back to the address) and **“WhatsApp Chat”** (`wa.me/<intl number>` — the number is normalized with the served country's dial code, and a `+` prefix is trusted as-is). Both buttons hide themselves when the provider has no usable data, and they stay available when the admin disables the map. Book CTAs already resolve to `/login?next=…`, `/verify?next=…` or `/book` based on the cookie session, so an unverified visitor is never dropped into a booking form |
 | `/book` | Client (Suspense) | Query params `provider`, `service`; loads bookable pros, fetches slots + `pricingConfig.taxPercent`, billing preview, payment method restricted to provider's methods, confirms via `POST /api/bookings`, shows queue position/confirmation |
 | `/customer` | Client | Tabs: Overview & Tasks, My Orders & Bookings, Wallet & Payments, Saved Pros, Reviews, Profile & Security |
-| `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview, Reservations & Queue, Point of Sale (POS), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM, Reviews & Replies, Profile/GPS/Gallery (incl. the **Apply tax to invoices** switch), **Security & 2FA** (change password, enable/disable two-step) |
-| `/admin` | Client | Grouped sidebar — Dashboard (top) · Directory: Providers/Services/Categories · Booking & Payment: Bookings/Waitlist & Queue/Payments/**Commissions**/**Settlements** · Engagement: Notifications/Reviews/Marketing · Report & Views: Reports/Views · System: Subscriptions/Settings/Users & Roles/Audit Logs/Email & SMTP. Header/footer are hidden on `/admin`, `/dashboard` and `/customer`; a Logout button sits at the sidebar bottom. Providers tab has **Add Provider** (modal → `create_professional_login`) plus Plan/Account shortcuts, per-row **Verify**, **Pause/Enable**, **Hide/Show** (application-level visibility via `set_provider_listed`) and **Delete** (with confirmation → `delete_provider`); a *Hidden in app* chip and a *Hidden in app* filter make hidden studios easy to find. Shows a banner when `isAuthorizedAdmin` is false |
+| `/dashboard` | Client | Professional cockpit tabs: Cockpit Overview (incl. **Active Queue & Service Workflow** — Start Service → Service Complete → Go to POS), Reservations & Queue, Point of Sale (POS — Cash Counter open/cash in/out/close, service add/remove, discount + tax switch, tender amount/change, single or split payments, customer picker with search/add/edit), Services & Charges, **Commissions** (platform plan, due charges → declare payment, settlement history), Availability Hours, Clients CRM (search, add customer, edit customer), Reviews & Replies, Profile/GPS/Gallery (incl. the **Apply tax to invoices** switch), **Security & 2FA** (change password, enable/disable two-step) |
+| `/admin` | Client | Grouped sidebar — Dashboard (top) · Directory: Providers/Services/Categories · Booking & Payment: Bookings/Waitlist & Queue/Payments/**Commissions**/**Settlements** · Engagement: Notifications/Reviews/Marketing · Report & Views: Reports/Views · System: Subscriptions/Settings/Users & Roles/Audit Logs/Email & SMTP. Header/footer are hidden on `/admin`, `/dashboard` and `/customer`; a Logout button sits at the sidebar bottom. Providers tab has **Add Provider** (modal → `create_professional_login`) plus Plan/Account shortcuts, per-row **Verify**, **Pause/Enable**, **Hide/Show** (application-level visibility via `set_provider_listed`) and **Delete** (with confirmation → `delete_provider`, which also removes the linked provider login), **Resend Login** (`resend_provider_credentials` — resets the temporary password and emails it), and a **Suspended Provider Logins** list (`recreate_provider` / `delete_suspended_provider`) for suspended professional accounts with no profile; a *Hidden in app* chip and a *Hidden in app* filter make hidden studios easy to find. Shows a banner when `isAuthorizedAdmin` is false |
 | `/login`, `/signup`, `/forgot-password` | Client | Password login; customer signup; OTP-style reset flow |
 | `/about`, `/features`, `/pricing`, `/contact` | Mostly server; contact client | Marketing + contact form (`POST /api/contact`) |
 | `/industries`, `/industries/[slug]` | Server | Static industry metadata + featured pros; `generateStaticParams` |
@@ -359,7 +359,8 @@ secret never leaves the browser).
 Professionals edit their public profile in the cockpit (Profile, GPS & Gallery):
 
 - **Avatar upload** — `POST /api/uploads` (multipart) stores the file under `.uploads/` and returns
-  `/api/media/<file>`; `update_avatar` writes it to `provider.avatarUrl`. It is used on cards, the map
+  `/api/media/<file>`; `update_avatar` writes it to `provider.avatarUrl` and `update_cover` writes the
+  hero photo to `provider.coverUrl` (shown on `/provider/[id]`). The avatar is used on cards, the map
   pin, the share card and the QR card.
 - **About your business** — a long `description` field (`About <business>` section on `/provider/[id]`
   with `whitespace-pre-line`).
@@ -455,7 +456,7 @@ Returns `{ user, walletBalanceCents, savedPaymentMethods, walletTransactions, me
 | `topup_wallet` | `amountCents` (≥100), `paymentMethodLabel` |
 
 ### `GET /api/dashboard/professional`
-Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, reviews, categories, localAddresses, servedCountries, pricingConfig, commission, meta }` where `commission = { config, charges, totals, paymentMethods }`. `servedCountries` is the enabled admin market list and drives the profile country dropdown. Appointments put active queue items first, ordered by `queueOrder`.
+Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, cashCounter, reviews, categories, localAddresses, servedCountries, pricingConfig, commission, meta }` where `commission = { config, charges, totals, paymentMethods }` and `cashCounter = { active, recent }`. `clients` merges booking-derived CRM records with provider-managed `providerClients` entries (`clientId` set when managed). `servedCountries` is the enabled admin market list and drives the profile country dropdown. Appointments put active queue items first, ordered by `queueOrder`.
 
 **Professional POST actions**
 
@@ -463,8 +464,13 @@ Returns `{ user, provider, metrics, sevenDaySeries, appointments, clients, revie
 | --- | --- |
 | `toggle_booking_enabled` | flips provider availability |
 | `reorder_queue` | `bookingId`, `direction: 'up' \| 'down'`; re-normalizes queue positions/wait |
-| `pos_add_service` / `pos_remove_service` | `bookingId`, `serviceId`; recalcs line items, totals, duration, serviceName |
-| `pos_complete_checkout` / `deliver_service` | `bookingId`, `status?` (default `completed`), `paymentMethod`; debits wallet if needed, marks paid when completed, **records the platform commission charge**, notifies next queued customer |
+| `start_service` / `complete_service` | `bookingId`; sets `serviceStartedAt` (+ `status: 'checked_in'`) and `serviceCompletedAt`; booking stays in the queue for POS billing until checkout completes |
+| `pos_add_service` / `pos_remove_service` | `bookingId`, `serviceId`; recalcs line items, totals (incl. discount/tax state), duration, serviceName |
+| `pos_update_billing` | `bookingId`, `discountCents?`, `taxEnabled?`; recalcs subtotal/discount/tax/total (`taxEnabled` false → 0 tax) |
+| `pos_set_customer` | `bookingId`, `clientId` or `name`/`email`/`phone`; adopts/creates the `providerClients` record and rewrites the booking's customer snapshot (links wallet to matching customer account) |
+| `pos_complete_checkout` / `deliver_service` | `bookingId`, `status?` (default `completed`), `paymentMethod?`, `payments?: { method, amountCents }[]` (split; must sum to total), `tenderCents?` (cash tends → `changeCents`); debits wallet for the wallet portion, marks paid when completed, tallies cash into the open cash counter, **records the platform commission charge**, notifies next queued customer |
+| `open_cash_counter` / `cash_counter_movement` / `close_cash_counter` | `openingFloatCents`; `movementType: 'in' \| 'out'`, `amountCents`, `reason?`; `closingCountedCents`, `notes?` — shift drawer sessions in `cashCounters` (cash POS sales auto-logged as `in` movements) |
+| `create_provider_client` / `update_provider_client` | `name`, `email`, `phone?`, `notes?` / `clientId` or `lookupEmail` + fields; edits sync the provider's bookings for that customer |
 | `update_booking_status` | `bookingId`, `status`; completed/cancelled triggers queue notification; `completed` also records commission |
 | `request_commission_payment` | `chargeIds: string[]`, `paymentMethod`, `paymentReference?`; flips due charges to `pending_confirmation` (provider cannot settle its own charges) |
 | `create_service` | `name`, `description`, `category`, `durationMin` (min 15), `priceCents` |
@@ -726,7 +732,7 @@ Uploads are written to the hosting server's disk, never into the JSON store: the
 
 - Every service rate, POS line, invoice and commission amount is stored as **cents in the studio's own currency** (`ProfessionalProfile.currency`). Changing the currency in a provider profile never re-prices stored amounts.
 - The provider dashboard formats in `provider.currency` (`makeMoneyFormatter(providerCurrency)`), so a `9000` rate shows as `₹90` exactly as entered — it is never converted to the platform default.
-- Customer-facing prices (`/`, `/find-pro`, `/provider/[id]`) use `resolvePriceView()` from `lib/currency.ts`: same country (profile country name vs `user.countryCode`, normalised through the served-country catalogue and an alias map) → the studio rate untouched; international viewer → the studio rate is converted into the viewer's currency and shown as `NPR 144.20 (≈ ₹90)`. Guests have no country, so they always see the studio rate.
+- Customer-facing prices (`/`, `/find-pro`, `/provider/[id]`) use `resolvePriceView()` from `lib/currency.ts`: the viewer's currency (`user.currency`, falling back to the platform currency for international viewers) is compared with the studio's currency — when they differ the studio rate is converted and shown as `NPR 144.20 (≈ ₹90)`; when they match the studio rate is shown untouched. Guests have no country/currency, so they always see the studio rate. The provider page's Services & Pricing list is a client component (`components/provider-services-list.tsx`) with search, category filter and sorting.
 - Booking records keep `currency`; the customer dashboard shows each booking in that currency (`formatAmount`) while the wallet and platform aggregates stay in the platform currency.
 - The provider picks its billing currency in **Dashboard → Profile → Default billing currency** (`update_profile` action, validated against served markets + `supportedCurrencies`).
 

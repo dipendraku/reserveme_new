@@ -3,21 +3,27 @@ import { NextResponse } from 'next/server';
 import { notifyNextQueuedCustomer } from '@/lib/notifications.server';
 import { MAX_PROVIDER_VIDEOS } from '@/lib/uploads.server';
 import {
+  addCashCounterMovement,
   addServiceToProvider,
   appendAuditLog,
   buildSevenDaySeries,
   bumpStoreVersion,
   chargeCustomerWallet,
+  closeCashCounter,
   computeBookingTotals,
+  createProviderClient,
   findProfessionalByUserId,
+  getActiveCashCounter,
   getCommissionConfig,
   getCommissionTotals,
+  getProviderCashCounters,
   getProviderCommissionCharges,
   getProviderCurrencyOptions,
   getProviderCrmClients,
   getServedCountries,
   getStore,
   isCountryServed,
+  openCashCounter,
   recordReservationCommission,
   recomputeProviderRatings,
   requestCommissionPayment,
@@ -25,8 +31,9 @@ import {
   syncBookingToSupabase,
   syncProfessionalToSupabase,
   updateBookingStatus,
+  updateProviderClient,
 } from '@/lib/store.server';
-import type { BookingStatus, WeeklySlot } from '@/lib/types';
+import type { BookingRecord, BookingStatus, ProfessionalProfile, WeeklySlot } from '@/lib/types';
 
 function auditCommissionRequest(
   provider: { id: string; businessName: string },
@@ -53,6 +60,42 @@ async function getActiveProfessional() {
   return { user, provider: linked };
 }
 
+/** Recalculates a booking's POS bill (line items, discount, tax toggle, platform fee). */
+function applyPosBillTotals(
+  store: ReturnType<typeof getStore>,
+  provider: ProfessionalProfile,
+  booking: BookingRecord
+): void {
+  if (!Array.isArray(booking.lineItems) || booking.lineItems.length === 0) {
+    booking.lineItems = [
+      {
+        serviceId: booking.serviceId,
+        name: booking.serviceName,
+        durationMin: booking.durationMin,
+        priceCents: booking.subtotalCents || booking.priceCents,
+        quantity: 1,
+      },
+    ];
+  }
+  const taxEnabled = booking.taxEnabled ?? provider.taxEnabled !== false;
+  const taxPercent = taxEnabled ? store.settings.taxPercent : 0;
+  const totals = computeBookingTotals(
+    booking.lineItems,
+    booking.platformFeeCents ?? provider.platformFeeCents ?? store.settings.defaultPlatformFeeCents,
+    taxPercent,
+    { discountCents: booking.discountCents ?? 0 }
+  );
+  booking.subtotalCents = totals.subtotalCents;
+  booking.discountCents = totals.discountCents;
+  booking.platformFeeCents = totals.platformFeeCents;
+  booking.taxCents = totals.taxCents;
+  booking.priceCents = totals.totalCents;
+  booking.durationMin = booking.lineItems.reduce((sum, i) => sum + i.durationMin * i.quantity, 0);
+  booking.serviceName = booking.lineItems
+    .map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name))
+    .join(' + ');
+}
+
 export async function GET() {
   const startedAt = performance.now();
   const store = getStore();
@@ -76,6 +119,10 @@ export async function GET() {
 
   const clients = getProviderCrmClients(provider.id);
   const sevenDaySeries = buildSevenDaySeries(appointments);
+  const cashCounter = {
+    active: getActiveCashCounter(provider.id),
+    recent: getProviderCashCounters(provider.id, 10),
+  };
 
   const activeQueue = appointments.filter(
     (b) => b.status === 'pending' || b.status === 'confirmed' || b.status === 'checked_in'
@@ -103,6 +150,7 @@ export async function GET() {
       sevenDaySeries,
       appointments,
       clients,
+      cashCounter,
       reviews,
       categories: store.settings.categories,
       localAddresses: store.settings.localAddresses,
@@ -140,7 +188,16 @@ export async function POST(request: Request) {
       | 'deliver_service'
       | 'pos_add_service'
       | 'pos_remove_service'
+      | 'pos_update_billing'
+      | 'pos_set_customer'
       | 'pos_complete_checkout'
+      | 'start_service'
+      | 'complete_service'
+      | 'open_cash_counter'
+      | 'cash_counter_movement'
+      | 'close_cash_counter'
+      | 'create_provider_client'
+      | 'update_provider_client'
       | 'create_service'
       | 'update_service'
       | 'toggle_service'
@@ -150,6 +207,7 @@ export async function POST(request: Request) {
       | 'add_gallery_image'
       | 'remove_gallery_image'
       | 'update_avatar'
+      | 'update_cover'
       | 'add_video'
       | 'remove_video'
       | 'update_profile'
@@ -170,6 +228,7 @@ export async function POST(request: Request) {
     weeklyHours?: WeeklySlot[];
     imageUrl?: string;
     avatarUrl?: string;
+    coverUrl?: string;
     videoUrl?: string;
     businessName?: string;
     tagline?: string;
@@ -189,6 +248,18 @@ export async function POST(request: Request) {
     paymentMethods?: string[];
     chargeIds?: string[];
     paymentReference?: string;
+    discountCents?: number;
+    payments?: { method?: string; amountCents?: number }[];
+    tenderCents?: number;
+    clientId?: string;
+    lookupEmail?: string;
+    email?: string;
+    notes?: string;
+    openingFloatCents?: number;
+    closingCountedCents?: number;
+    movementType?: 'in' | 'out';
+    amountCents?: number;
+    reason?: string;
   };
 
   if (body.action === 'toggle_booking_enabled') {
@@ -259,19 +330,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const totals = computeBookingTotals(
-      booking.lineItems,
-      booking.platformFeeCents ?? provider.platformFeeCents ?? store.settings.defaultPlatformFeeCents,
-      store.settings.taxPercent
-    );
-    booking.subtotalCents = totals.subtotalCents;
-    booking.platformFeeCents = totals.platformFeeCents;
-    booking.taxCents = totals.taxCents;
-    booking.priceCents = totals.totalCents;
-    booking.durationMin = booking.lineItems.reduce((sum, i) => sum + i.durationMin * i.quantity, 0);
-    booking.serviceName = booking.lineItems
-      .map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name))
-      .join(' + ');
+    applyPosBillTotals(store, provider, booking);
 
     bumpStoreVersion();
     void syncBookingToSupabase(booking);
@@ -307,25 +366,228 @@ export async function POST(request: Request) {
       booking.lineItems.splice(idx, 1);
     }
 
-    const totals = computeBookingTotals(
-      booking.lineItems,
-      booking.platformFeeCents ?? provider.platformFeeCents ?? store.settings.defaultPlatformFeeCents,
-      store.settings.taxPercent
-    );
-    booking.subtotalCents = totals.subtotalCents;
-    booking.platformFeeCents = totals.platformFeeCents;
-    booking.taxCents = totals.taxCents;
-    booking.priceCents = totals.totalCents;
-    booking.durationMin = booking.lineItems.reduce((sum, i) => sum + i.durationMin * i.quantity, 0);
-    booking.serviceName = booking.lineItems
-      .map((i) => (i.quantity > 1 ? `${i.name} ×${i.quantity}` : i.name))
-      .join(' + ');
+    applyPosBillTotals(store, provider, booking);
 
     bumpStoreVersion();
     void syncBookingToSupabase(booking);
     return NextResponse.json({
       booking,
       message: 'Removed service item and recalculated POS total.',
+    });
+  }
+
+  if (body.action === 'pos_update_billing' && body.bookingId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!booking) return NextResponse.json({ error: 'Reservation not found.' }, { status: 404 });
+
+    if (body.discountCents !== undefined) {
+      const discount = Math.round(Number(body.discountCents));
+      if (!Number.isFinite(discount) || discount < 0) {
+        return NextResponse.json(
+          { error: 'Discount must be zero or a positive amount.' },
+          { status: 400 }
+        );
+      }
+      booking.discountCents = discount;
+    }
+    if (typeof body.taxEnabled === 'boolean') {
+      booking.taxEnabled = body.taxEnabled;
+    }
+    applyPosBillTotals(store, provider, booking);
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({ booking, message: 'Bill totals updated.' });
+  }
+
+  if (body.action === 'pos_set_customer' && body.bookingId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!booking) return NextResponse.json({ error: 'Reservation not found.' }, { status: 404 });
+    if (booking.status === 'completed' || booking.status === 'cancelled') {
+      return NextResponse.json(
+        { error: 'Completed or cancelled reservations cannot be edited.' },
+        { status: 400 }
+      );
+    }
+    let client = body.clientId
+      ? store.providerClients.find(
+          (c) => c.id === body.clientId && c.providerId === provider.id
+        ) ?? null
+      : null;
+    if (!client && body.email?.trim()) {
+      const email = body.email.trim().toLowerCase();
+      client =
+        store.providerClients.find(
+          (c) => c.providerId === provider.id && c.email.toLowerCase() === email
+        ) ?? null;
+      if (!client) {
+        const created = createProviderClient(provider.id, {
+          name: body.name?.trim() || email,
+          email,
+          phone: body.phone,
+        });
+        if (!created.ok) {
+          return NextResponse.json({ error: created.error }, { status: 400 });
+        }
+        client = created.client ?? null;
+      }
+    }
+    if (!client) return NextResponse.json({ error: 'Customer not found.' }, { status: 404 });
+
+    const email = client.email.toLowerCase();
+    const account = store.users.find(
+      (u) => u.role === 'customer' && u.email.toLowerCase() === email
+    );
+    booking.customerId = account?.id ?? `client-${client.id}`;
+    booking.customerName = client.name;
+    booking.customerEmail = email;
+    booking.customerPhone = client.phone;
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({
+      booking,
+      message: `Customer changed to ${client.name}.`,
+    });
+  }
+
+  if (body.action === 'start_service' && body.bookingId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!booking) return NextResponse.json({ error: 'Reservation not found.' }, { status: 404 });
+    if (booking.status === 'completed' || booking.status === 'cancelled') {
+      return NextResponse.json(
+        { error: 'Completed or cancelled reservations cannot be started.' },
+        { status: 400 }
+      );
+    }
+    booking.status = 'checked_in';
+    booking.serviceStartedAt = new Date().toISOString();
+    booking.serviceCompletedAt = undefined;
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({
+      booking,
+      message: `Service started for ${booking.customerName}.`,
+    });
+  }
+
+  if (body.action === 'complete_service' && body.bookingId) {
+    const booking = store.bookings.find(
+      (b) => b.id === body.bookingId && b.providerId === provider.id
+    );
+    if (!booking) return NextResponse.json({ error: 'Reservation not found.' }, { status: 404 });
+    if (booking.status === 'completed' || booking.status === 'cancelled') {
+      return NextResponse.json(
+        { error: 'Completed or cancelled reservations cannot be changed.' },
+        { status: 400 }
+      );
+    }
+    const now = new Date().toISOString();
+    booking.status = 'checked_in';
+    booking.serviceStartedAt = booking.serviceStartedAt ?? now;
+    booking.serviceCompletedAt = now;
+    bumpStoreVersion();
+    void syncBookingToSupabase(booking);
+    return NextResponse.json({
+      booking,
+      message: `Service completed for ${booking.customerName}. Collect payment in POS.`,
+    });
+  }
+
+  if (body.action === 'open_cash_counter') {
+    const openingFloatCents = Math.round(Number(body.openingFloatCents ?? 0));
+    if (!Number.isFinite(openingFloatCents) || openingFloatCents < 0) {
+      return NextResponse.json(
+        { error: 'Opening float must be zero or a positive amount.' },
+        { status: 400 }
+      );
+    }
+    const opened = openCashCounter(
+      provider.id,
+      provider.businessName,
+      openingFloatCents,
+      provider.name
+    );
+    if (!opened.ok) return NextResponse.json({ error: opened.error }, { status: 400 });
+    return NextResponse.json({
+      cashCounter: opened.session,
+      recentCashCounters: getProviderCashCounters(provider.id, 10),
+      message: 'Cash counter opened.',
+    });
+  }
+
+  if (body.action === 'cash_counter_movement') {
+    const moved = addCashCounterMovement(provider.id, {
+      type: body.movementType === 'out' ? 'out' : 'in',
+      amountCents: Number(body.amountCents ?? 0),
+      reason: body.reason,
+    });
+    if (!moved.ok) return NextResponse.json({ error: moved.error }, { status: 400 });
+    return NextResponse.json({
+      cashCounter: moved.session,
+      movement: moved.movement,
+      message: moved.movement?.type === 'out' ? 'Cash out recorded.' : 'Cash in recorded.',
+    });
+  }
+
+  if (body.action === 'close_cash_counter') {
+    const closeCount = Math.round(Number(body.closingCountedCents ?? 0));
+    if (!Number.isFinite(closeCount) || closeCount < 0) {
+      return NextResponse.json(
+        { error: 'Counted cash must be zero or a positive amount.' },
+        { status: 400 }
+      );
+    }
+    const closed = closeCashCounter(provider.id, closeCount, provider.name, body.notes);
+    if (!closed.ok) return NextResponse.json({ error: closed.error }, { status: 400 });
+    return NextResponse.json({
+      cashCounter: closed.session,
+      recentCashCounters: getProviderCashCounters(provider.id, 10),
+      message: 'Cash counter closed.',
+    });
+  }
+
+  if (body.action === 'create_provider_client') {
+    const created = createProviderClient(provider.id, {
+      name: body.name ?? '',
+      email: body.email ?? '',
+      phone: body.phone,
+      notes: body.notes,
+    });
+    if (!created.ok) return NextResponse.json({ error: created.error }, { status: 400 });
+    return NextResponse.json(
+      {
+        client: created.client,
+        clients: getProviderCrmClients(provider.id),
+        message: `${created.client?.name} added to your customers.`,
+      },
+      { status: 201 }
+    );
+  }
+
+  if (body.action === 'update_provider_client' && (body.clientId || body.lookupEmail)) {
+    const updatedClient = updateProviderClient(provider.id, {
+      clientId: body.clientId,
+      lookupEmail: body.lookupEmail,
+      name: body.name,
+      email: body.email,
+      phone: body.phone,
+      notes: body.notes,
+    });
+    if (!updatedClient.ok) {
+      return NextResponse.json(
+        { error: updatedClient.error },
+        { status: updatedClient.error === 'Customer not found.' ? 404 : 400 }
+      );
+    }
+    return NextResponse.json({
+      client: updatedClient.client,
+      clients: getProviderCrmClients(provider.id),
+      message: 'Customer updated.',
     });
   }
 
@@ -339,12 +601,63 @@ export async function POST(request: Request) {
     if (!existing) return NextResponse.json({ error: 'Appointment not found.' }, { status: 404 });
 
     const nextStatus: BookingStatus = body.status || 'completed';
-    const paymentMethod = body.paymentMethod || existing.paymentMethod || 'card';
+    const totalDue = existing.priceCents;
+    const allowedMethods = Array.from(
+      new Set([...(provider.paymentMethods ?? []), 'card', 'wallet', 'cash'])
+    );
 
-    if (paymentMethod === 'wallet' && existing.paymentStatus !== 'paid') {
+    // Build the payment breakdown: split payments when provided, otherwise one method.
+    const rawPayments = Array.isArray(body.payments) ? body.payments : [];
+    const paymentList: { method: string; amountCents: number }[] = [];
+    if (rawPayments.length > 0) {
+      for (const raw of rawPayments) {
+        const method = (raw?.method ?? '').trim().toLowerCase();
+        const amountCents = Math.round(Number(raw?.amountCents ?? 0));
+        if (!method) continue;
+        if (!Number.isFinite(amountCents) || amountCents <= 0) {
+          return NextResponse.json(
+            { error: 'Each split payment must have a positive amount.' },
+            { status: 400 }
+          );
+        }
+        if (!allowedMethods.includes(method)) {
+          return NextResponse.json(
+            { error: `Payment method "${method}" is not accepted by this studio.` },
+            { status: 400 }
+          );
+        }
+        const same = paymentList.find((p) => p.method === method);
+        if (same) same.amountCents += amountCents;
+        else paymentList.push({ method, amountCents });
+      }
+      const paidSum = paymentList.reduce((sum, p) => sum + p.amountCents, 0);
+      if (paymentList.length === 0) {
+        return NextResponse.json({ error: 'Add at least one payment.' }, { status: 400 });
+      }
+      if (paidSum !== totalDue) {
+        return NextResponse.json(
+          {
+            error: `Split payments must add up to the total due (${(totalDue / 100).toFixed(2)}). Currently ${(paidSum / 100).toFixed(2)}.`,
+          },
+          { status: 400 }
+        );
+      }
+    } else {
+      const paymentMethod = body.paymentMethod || existing.paymentMethod || 'card';
+      paymentList.push({ method: paymentMethod, amountCents: totalDue });
+    }
+
+    const walletTotal = paymentList
+      .filter((p) => p.method === 'wallet')
+      .reduce((sum, p) => sum + p.amountCents, 0);
+    const cashTotal = paymentList
+      .filter((p) => p.method === 'cash')
+      .reduce((sum, p) => sum + p.amountCents, 0);
+
+    if (walletTotal > 0 && existing.paymentStatus !== 'paid') {
       const charge = chargeCustomerWallet(
         existing.customerId,
-        existing.priceCents,
+        walletTotal,
         `POS Checkout: ${existing.serviceName} at ${provider.businessName}`
       );
       if (!charge.ok) {
@@ -352,10 +665,53 @@ export async function POST(request: Request) {
       }
     }
 
+    let tenderCents: number | undefined;
+    let changeCents: number | undefined;
+    if (cashTotal > 0) {
+      tenderCents =
+        body.tenderCents !== undefined && Number.isFinite(Number(body.tenderCents))
+          ? Math.round(Number(body.tenderCents))
+          : cashTotal;
+      if (tenderCents < cashTotal) {
+        return NextResponse.json(
+          {
+            error: `Cash tendered is less than the cash due (${(cashTotal / 100).toFixed(2)}).`,
+          },
+          { status: 400 }
+        );
+      }
+      changeCents = tenderCents - cashTotal;
+    }
+
+    const paymentLabel =
+      paymentList.length > 1
+        ? paymentList.map((p) => p.method).join(' + ')
+        : paymentList[0].method;
+
+    existing.payments = paymentList;
+    if (cashTotal > 0) {
+      existing.tenderCents = tenderCents;
+      existing.changeCents = changeCents;
+    } else {
+      delete existing.tenderCents;
+      delete existing.changeCents;
+    }
+    existing.serviceCompletedAt = existing.serviceCompletedAt ?? new Date().toISOString();
+
     const updated = updateBookingStatus(existing.id, nextStatus, {
       paymentStatus: nextStatus === 'completed' ? 'paid' : existing.paymentStatus,
-      paymentMethod,
+      paymentMethod: paymentLabel,
     });
+
+    // Cash taken at the POS is tallied in the open cash counter session.
+    if (cashTotal > 0 && getActiveCashCounter(provider.id)) {
+      addCashCounterMovement(provider.id, {
+        type: 'in',
+        amountCents: cashTotal,
+        reason: `POS cash sale — ${existing.serviceName} (${existing.customerName})`,
+        bookingId: existing.id,
+      });
+    }
 
     // Platform commission is recorded when the final service payment is settled.
     let commissionCharge = null;
@@ -369,6 +725,8 @@ export async function POST(request: Request) {
       booking: updated,
       queueNotification,
       commissionCharge,
+      cashCounter: getActiveCashCounter(provider.id),
+      recentCashCounters: getProviderCashCounters(provider.id, 10),
       message: queueNotification.notifiedBooking
         ? `Billing settled (${nextStatus}). Notified next customer ${queueNotification.notifiedBooking.customerName} (#${queueNotification.queuePosition}, ~${queueNotification.estimatedWaitMinutes}m wait) via Email & WhatsApp.`
         : `POS billing settled and status updated to ${nextStatus}.`,
@@ -543,6 +901,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ avatarUrl: provider.avatarUrl, message: 'Profile photo updated.' });
   }
 
+  if (body.action === 'update_cover') {
+    const coverUrl = (body.coverUrl ?? '').trim();
+    if (!coverUrl) {
+      return NextResponse.json({ error: 'Upload an image first.' }, { status: 400 });
+    }
+    provider.coverUrl = coverUrl;
+    bumpStoreVersion();
+    void syncProfessionalToSupabase(provider);
+    return NextResponse.json({ coverUrl: provider.coverUrl, message: 'Cover photo updated.' });
+  }
+
   if (body.action === 'add_video') {
     const videoUrl = (body.videoUrl ?? '').trim();
     if (!videoUrl) {
@@ -578,6 +947,7 @@ export async function POST(request: Request) {
     if (body.tagline !== undefined) provider.tagline = body.tagline.trim();
     if (body.descriptionText !== undefined) provider.description = body.descriptionText.trim();
     if (body.avatarUrl?.trim()) provider.avatarUrl = body.avatarUrl.trim();
+    if (body.coverUrl?.trim()) provider.coverUrl = body.coverUrl.trim();
     if (body.category?.trim()) provider.category = body.category.trim();
     if (body.phone?.trim()) provider.phone = body.phone.trim();
     if (body.address?.trim()) provider.address = body.address.trim();
