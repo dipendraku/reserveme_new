@@ -6,7 +6,7 @@ import { AuthBrandBar } from '@/components/auth-brand-bar';
 import { AuthReturnRelay } from '@/components/auth-return-relay';
 import { SiteHeader } from '@/components/site-header';
 import { SiteFooter } from '@/components/site-footer';
-import type { MobileAppRelease } from '@/lib/types';
+import type { MobileAppRelease, SocialLinks } from '@/lib/types';
 
 const FULLSCREEN_ROUTES = ['/admin', '/dashboard', '/customer'];
 
@@ -36,9 +36,11 @@ function isAuthRoute(pathname: string): boolean {
 export function AppShell({
   children,
   androidApp,
+  socialLinks,
 }: {
   children: React.ReactNode;
   androidApp?: MobileAppRelease;
+  socialLinks?: SocialLinks;
 }) {
   const pathname = usePathname() ?? '/';
 
@@ -66,7 +68,7 @@ export function AppShell({
       <AuthReturnRelay />
       <SiteHeader />
       <main className="flex-1">{children}</main>
-      <SiteFooter androidApp={androidApp} />
+      <SiteFooter androidApp={androidApp} socialLinks={socialLinks} />
     </>
   );
 }

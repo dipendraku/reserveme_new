@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { Building2, Mail, MapPin, Phone, Send, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
+import { TurnstileWidget } from '@/components/turnstile-widget';
 
 export default function ContactPage() {
   const [name, setName] = useState('');
@@ -14,16 +15,23 @@ export default function ContactPage() {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileActive, setTurnstileActive] = useState(false);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (turnstileActive && !turnstileToken) {
+      setError('Please complete the Cloudflare "Verify you are human" check.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, phone, subject, message }),
+        body: JSON.stringify({ name, email, phone, subject, message, turnstileToken }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to send message.');
@@ -33,8 +41,12 @@ export default function ContactPage() {
       setPhone('');
       setSubject('');
       setMessage('');
+      setTurnstileToken('');
+      setTurnstileResetKey((key) => key + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit contact form.');
+      setTurnstileToken('');
+      setTurnstileResetKey((key) => key + 1);
     } finally {
       setSubmitting(false);
     }
@@ -138,6 +150,12 @@ export default function ContactPage() {
                   className="mt-1 w-full rounded-lg border border-slate-200 p-3 text-sm focus:border-[#0E63B0] focus:outline-none"
                 />
               </div>
+
+              <TurnstileWidget
+                onToken={setTurnstileToken}
+                onActive={setTurnstileActive}
+                resetKey={turnstileResetKey}
+              />
 
               <button
                 type="submit"

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Globe2, Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
+import { TurnstileWidget } from '@/components/turnstile-widget';
 import { mobileHandoffPath, readMobileAuthParams, withMobileAuth } from '@/lib/mobile-handoff';
 import { withLoading } from '@/lib/loading-bus';
 
@@ -43,6 +44,9 @@ export function SignupForm({
   const [countryCode, setCountryCode] = useState(defaultCountry ?? countries[0]?.code ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileActive, setTurnstileActive] = useState(false);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const selectedCountry = useMemo(
     () => countries.find((country) => country.code === countryCode) ?? null,
@@ -65,6 +69,10 @@ export function SignupForm({
       setError('Please select the country you are in. ReserveMe is only available in supported countries.');
       return;
     }
+    if (turnstileActive && !turnstileToken) {
+      setError('Please complete the Cloudflare "Verify you are human" check.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -82,6 +90,7 @@ export function SignupForm({
             address,
             city: selectedCountry?.name ?? '',
             countryCode,
+            turnstileToken,
           }),
         })
       );
@@ -96,6 +105,8 @@ export function SignupForm({
       router.push('/customer');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Signup failed.');
+      setTurnstileToken('');
+      setTurnstileResetKey((key) => key + 1);
     } finally {
       setSubmitting(false);
     }
@@ -272,6 +283,12 @@ export function SignupForm({
               />
             </div>
           </div>
+
+          <TurnstileWidget
+            onToken={setTurnstileToken}
+            onActive={setTurnstileActive}
+            resetKey={turnstileResetKey}
+          />
 
           <button
             type="submit"

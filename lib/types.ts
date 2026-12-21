@@ -440,6 +440,64 @@ export interface SmsPublicConfig {
 }
 
 /**
+ * Cloudflare Turnstile bot protection for public forms (contact, login,
+ * customer registration). The secret key never leaves the server.
+ */
+export interface TurnstileSettings {
+  /** Master switch: when false the widget is hidden and verification is skipped. */
+  enabled: boolean;
+  /** Cloudflare Turnstile site key (public, rendered in the widget). */
+  siteKey: string;
+  /** Cloudflare Turnstile secret key (server-side siteverify only). */
+  secretKey: string;
+}
+
+export interface TurnstilePublicConfig {
+  enabled: boolean;
+  /** True when enabled *and* both keys are present, so the widget is enforced. */
+  configured: boolean;
+  siteKey: string;
+  /** True when a secret key is stored or supplied by the environment. */
+  secretKeyConfigured: boolean;
+  /** Where the active keys came from. */
+  source: 'custom' | 'environment' | 'none';
+}
+
+/**
+ * Tawk.to live chat widget plus the agent dashboard embedded in the admin
+ * console. Visitors chat from the floating widget on every page; agents answer
+ * from the tawk.to dashboard.
+ */
+export interface LiveSupportSettings {
+  /** Master switch for the visitor chat widget. */
+  enabled: boolean;
+  /** tawk.to Property ID — first path segment of `embed.tawk.to/<property>/<widget>`. */
+  propertyId: string;
+  /** tawk.to Widget ID — second path segment (usually `default`). */
+  widgetId: string;
+  /** Pass the signed-in user's name and email to the chat widget. */
+  prefillVisitor: boolean;
+  /** Agent dashboard URL embedded in the admin Live Support tab. */
+  dashboardUrl: string;
+}
+
+export type LiveSupportConfigSource = 'custom' | 'environment' | 'none';
+
+export interface LiveSupportPublicConfig {
+  enabled: boolean;
+  configured: boolean;
+  provider: 'tawkto';
+  source: LiveSupportConfigSource;
+  propertyId: string;
+  widgetId: string;
+  prefillVisitor: boolean;
+  /** `https://embed.tawk.to/<property>/<widget>` when both ids are set. */
+  embedUrl: string;
+  /** Agent dashboard embedded in the admin console. */
+  dashboardUrl: string;
+}
+
+/**
  * Mobile app access: a platform API key that authorises the native app to call
  * `/api/mobile/v1/*`. The key is never exposed by public endpoints.
  */
@@ -507,6 +565,50 @@ export interface ServedCountry {
 
 export type CustomerVerificationMode = 'either' | 'both';
 
+export interface SocialLinks {
+  youtube: string;
+  facebook: string;
+  x: string;
+  tiktok: string;
+  instagram: string;
+}
+
+export type SitemapChangeFrequency =
+  | 'always'
+  | 'hourly'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly'
+  | 'never';
+
+/**
+ * Admin-managed SEO configuration. Drives the root metadata, Open Graph and
+ * Twitter cards, JSON-LD, `/sitemap.xml`, `/site.xml` and `/robots.txt`.
+ */
+export interface SeoSettings {
+  siteTitle: string;
+  siteDescription: string;
+  keywords: string[];
+  /** Canonical origin used in metadata, sitemap and robots.txt (no trailing slash). */
+  siteUrl: string;
+  ogImageUrl: string;
+  twitterHandle: string;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  /** When false, robots.txt blocks crawlers and pages are marked noindex. */
+  indexingEnabled: boolean;
+  allowAiCrawlers: boolean;
+  disallowPaths: string[];
+  /** Raw lines appended to the generated robots.txt. */
+  robotsExtraLines: string;
+  sitemapIncludeStaticPages: boolean;
+  sitemapIncludeProviders: boolean;
+  sitemapIncludeBlog: boolean;
+  sitemapChangeFrequency: SitemapChangeFrequency;
+  sitemapPriority: number;
+}
+
 export interface PlatformSettings {
   categories: string[];
   taxPercent: number;
@@ -541,6 +643,14 @@ export interface PlatformSettings {
   mobile: MobileAppSettings;
   smtp: SmtpSettings;
   sms: SmsSettings;
+  /** Tawk.to live chat widget + agent dashboard. */
+  liveSupport: LiveSupportSettings;
+  /** Cloudflare Turnstile bot protection for contact, login and signup forms. */
+  turnstile: TurnstileSettings;
+  /** SEO, sitemap and robots.txt configuration. */
+  seo: SeoSettings;
+  /** Footer social media links. */
+  social: SocialLinks;
   /** Markets this instance serves. Registration is restricted to enabled entries. */
   servedCountries: ServedCountry[];
   units: UnitSettings;
@@ -553,9 +663,16 @@ export interface BlogPost {
   category: string;
   summary: string;
   content: string;
-  imageFileName: string; // stored in public folder, e.g. 'blog_hair.jpg'
+  imageFileName: string; // file in public/images, a /path, or an https:// URL
   authorName: string;
   publishedAt: string;
+  /** Drafts are hidden from /blog, the sitemap and search engines. */
+  status?: 'published' | 'draft';
+  /** Optional SEO overrides; fall back to title/summary. */
+  metaTitle?: string;
+  metaDescription?: string;
+  metaKeywords?: string;
+  updatedAt?: string;
 }
 
 export interface SessionState {

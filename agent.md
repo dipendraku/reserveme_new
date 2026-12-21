@@ -78,8 +78,9 @@ app/                          Next.js App Router
   customer/page.tsx           Customer dashboard (client, ~1.2k lines)
   dashboard/page.tsx          Professional cockpit (client, ~1.8k lines)
   admin/page.tsx              Admin console (client, ~2k lines)
-  robots.ts sitemap.ts        /robots.txt, /sitemap.xml
-  site.xml/route.ts           Custom XML sitemap (/site.xml)
+  robots.txt/route.ts         Dynamic /robots.txt from Admin → SEO & Social settings
+  sitemap.ts                  Dynamic /sitemap.xml from store (static, providers, blog)
+  site.xml/route.ts           Custom XML sitemap (/site.xml) sharing the same entries
   llms.txt/route.ts           Plain-text AI-crawler summary (/llms.txt)
   api/
   api/auth/session/route.ts     Session GET/POST/DELETE (login/signup/reset/logout)
@@ -111,6 +112,8 @@ components/
 hooks/use-mobile.ts           `useIsMobile()` via useSyncExternalStore
 lib/
   types.ts                    All domain interfaces/types (single source for shapes)
+  blog.ts                     Shared blog helpers (slugify, image URL resolver, published filter)
+  seo.server.ts               SEO settings resolver, robots.txt generator, sitemap entries, social links
   store.server.ts             Seed data + in-memory store + domain helpers + Supabase sync
   auth-crypto.server.ts       scrypt hash/verify + temp password generator
   email.server.ts             Transactional email (Supabase Edge Function + logs)
@@ -488,6 +491,11 @@ Returns `{ user, isAuthorizedAdmin, backend, metrics, sevenDaySeries, profession
 
 | Action | Fields |
 | --- | --- |
+| `create_blog` | `blogTitle`, `blogSlug?`, `blogCategory?`, `blogAuthorName?`, `blogSummary?`, `blogContent`, `blogImageFileName?`, `blogPublishedAt?`, `blogStatus?: 'published' \| 'draft'`, `blogMetaTitle?`, `blogMetaDescription?`, `blogMetaKeywords?` |
+| `update_blog` | `blogId` + any of the `create_blog` fields (slug re-generated uniquely when changed) |
+| `delete_blog` | `blogId` |
+| `update_seo_settings` | `seoSiteTitle`, `seoDescription`, `seoKeywords` (comma string), `seoSiteUrl`, `seoOgImageUrl`, `seoTwitterHandle`, `seoGoogleVerification`, `seoBingVerification`, `seoIndexingEnabled`, `seoAllowAiCrawlers`, `seoDisallowPaths` (newline string), `seoRobotsExtraLines`, `seoSitemapIncludeStaticPages`, `seoSitemapIncludeProviders`, `seoSitemapIncludeBlog`, `seoSitemapChangeFrequency`, `seoSitemapPriority` |
+| `update_social_links` | `socialLinks: { youtube, facebook, x, tiktok, instagram }` (empty hides the footer button; bare domains are normalised to https://) |
 | `verify_provider` | `providerId`, `verified?` |
 | `toggle_provider_booking` | `providerId` (pauses/resumes bookings) |
 | `set_provider_listed` | `providerId`, `listed` — application-level visibility; `false` hides the profile from search, map, home page, sitemap and the mobile app without deleting it |
@@ -623,6 +631,11 @@ An Expo (React Native + TypeScript, expo-router) app that serves all three roles
 | `WHATSAPP_VERIFY_TOKEN` | Secret echoed by Meta when verifying `/api/whatsapp/webhook` |
 | `WHATSAPP_API_VERSION` / `WHATSAPP_DEFAULT_DIAL_CODE` | Graph version (default `v21.0`) and dial code for numbers stored without one |
 | `WHATSAPP_ENABLED` | `"false"` forces WhatsApp off; when unset, filling `WHATSAPP_ACCESS_TOKEN` turns it on |
+| `TAWKTO_PROPERTY_ID` / `TAWKTO_WIDGET_ID` | tawk.to live chat widget IDs (fallback when the Admin Console → Live Support fields are blank; `NEXT_PUBLIC_` variants also accepted) |
+| `TAWKTO_ENABLED` | `"false"` hides the tawk.to chat bubble without clearing the IDs |
+| `TAWKTO_DASHBOARD_URL` | Agent dashboard embedded in Admin Console → Live Support (default `https://dashboard.tawk.to/`) |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile keys (fallback when Admin → Settings → Security & 2FA fields are blank; `NEXT_PUBLIC_TURNSTILE_SITE_KEY` also accepted) |
+| `TURNSTILE_ENABLED` | `"false"` disables Turnstile even when keys are present; when unset, having both keys turns it on |
 | `WHATSAPP_WEBHOOK_URL` | Bridge endpoint used when the transport is `webhook` |
 | `RESERVEME_STORE_FILE` | Where the JSON store is persisted. Defaults to `/tmp/reserveme-store-v3.json`; on a VPS/cPanel/Docker set a durable path such as `./.data/reserveme-store.json` (relative paths resolve from the project root, the directory is created on write and gitignored) |
 | `RESERVEME_UPLOAD_DIR` | Folder where uploaded bytes live on the hosting server (profile photos → `avatars/`, showcase videos → `videos/`, Android builds → `apps/`). Defaults to `./.uploads`. The database only stores the relative file path (`avatars/abc.png`), served through `GET /api/media/<path>`; must be writable and kept across deploys |
@@ -656,7 +669,7 @@ Read this before "fixing" behavior — several of these are deliberate demo shor
 10. **`switchRole` is a stub**.
 11. **Lint is clean apart from `<img>` warnings** (`@next/next/no-img-element` on avatar/gallery images). No errors; builds ignore lint.
 12. **Multiple `description` names:** professional `update_profile` uses `descriptionText` for the business description; do not confuse it with `ServiceItem.description`.
-13. **Two sitemaps:** Next generates `/sitemap.xml` (`app/sitemap.ts`), and a custom `/site.xml` route exists; both are advertised in `robots.ts`.
+13. **Two sitemaps:** Next generates `/sitemap.xml` (`app/sitemap.ts`), and a custom `/site.xml` route exists; both share `buildSitemapEntries()` in `lib/seo.server.ts` and are advertised in `/robots.txt`.
 14. **Image sources:** files under `src/assets/images/` are not served by Next; runtime assets live in `public/`. Blog/`gallery` fields store either `/images/...` paths or `imageFileName` values prefixed by the page.
 15. **FX rates are static.** `lib/currency.ts` converts dashboard money with a fixed `CURRENCY_PER_USD` table; there is no live rate feed, so converted figures are indicative. Aggregates without a source currency are treated as USD.
 16. **Google sign-in needs Supabase configuration.** Enable the Google provider in Supabase → Authentication → Providers (client ID + secret) and add `<origin>/auth/callback` to Authentication → URL Configuration → Redirect URLs. The button renders whenever the Supabase URL + anon key are set; a disabled provider or unlisted redirect URL surfaces a configuration error in the UI. The legacy `google_login` ID-token path additionally needs `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
@@ -682,7 +695,9 @@ Then smoke-test the affected flow in `npm run dev`:
 - Professional: sign in `elena@ateliervance.com` → `/dashboard` (queue reorder, POS add/remove + checkout, service CRUD, hours, gallery, profile).
 - Admin: sign in `admin@reserveme.org` → `/admin` (verify provider, Add Provider, commission plan + Settlements ledger, settings, categories, addresses, review moderation, logs).
 - Commission API round-trip: `GET /api/dashboard/admin` → note a `due` charge id → provider `POST /api/dashboard/professional {action:'request_commission_payment', chargeIds}` → admin `POST /api/dashboard/admin {action:'mark_commission_settled', chargeIds}`.
-- SEO: `/sitemap.xml`, `/site.xml`, `/llms.txt`, `/robots.txt`.
+- SEO: `/sitemap.xml`, `/site.xml`, `/llms.txt`, `/robots.txt`, `/api/site-config`.
+- Admin Blog & SEO: create/edit/draft/delete a post and confirm `/blog`, `/blog/[slug]`, sitemap and `llms.txt` follow; edit SEO metadata, robots/sitemap toggles and social links in **SEO & Social** and confirm the footer buttons and metadata update.
+- Turnstile: enable it with keys in **Settings → Security & 2FA** (or env) and confirm the widget appears on `/contact`, `/login` and `/signup`, and that `POST /api/contact`, `login` and `signup` reject missing/invalid tokens with `400`.
 
 Reset demo state by deleting the persisted store file (`/tmp/reserveme-store-v3.json`, `E:\tmp\reserveme-store-v3.json` on Windows, or whatever `RESERVEME_STORE_FILE` points at) and restarting.
 
@@ -735,6 +750,28 @@ Uploads are written to the hosting server's disk, never into the JSON store: the
 - Customer-facing prices (`/`, `/find-pro`, `/provider/[id]`) use `resolvePriceView()` from `lib/currency.ts`: the viewer's currency (`user.currency`, falling back to the platform currency for international viewers) is compared with the studio's currency — when they differ the studio rate is converted and shown as `NPR 144.20 (≈ ₹90)`; when they match the studio rate is shown untouched. Guests have no country/currency, so they always see the studio rate. The provider page's Services & Pricing list is a client component (`components/provider-services-list.tsx`) with search, category filter and sorting.
 - Booking records keep `currency`; the customer dashboard shows each booking in that currency (`formatAmount`) while the wallet and platform aggregates stay in the platform currency.
 - The provider picks its billing currency in **Dashboard → Profile → Default billing currency** (`update_profile` action, validated against served markets + `supportedCurrencies`).
+
+## 16e. Live support chat (tawk.to)
+
+- **Widget**: `components/live-support-chat.tsx` is mounted once in `app/layout.tsx` inside `AppProviders` and loads the tawk.to script on every page (public, auth and full-screen dashboards). It fetches `GET /api/live-support/config` (no-store) so admin changes apply on the next page load; the admin save button also dispatches `reserveme:live-support-updated` so the widget in the same tab reacts immediately. Signed-in visitors are prefilled (name + email) when `prefillVisitor` is on.
+- **Settings**: `settings.liveSupport` (`LiveSupportSettings`): `{ enabled, propertyId, widgetId, prefillVisitor, dashboardUrl }`. Stored in the JSON store and merged with `TAWKTO_*` env fallbacks by `lib/live-support.server.ts` (`resolveLiveSupportConfig` / `getLiveSupportPublicConfig`). The seed ships enabled with the workspace property `57d436eacccb3b470cdd26a6` and widget `default`; admins can change both IDs or disable the widget.
+- **Admin dashboard**: admin sidebar → **Live Support** (`activeTab === 'live-support'`). Left form saves via `update_live_support_settings`; right side embeds the tawk.to agent dashboard (`https://dashboard.tawk.to/` by default, or any URL pasted into Agent dashboard URL) with a reload button and an "Open in new tab" fallback for browsers that block third-party frames/cookies.
+- **API**: `GET /api/live-support/config` returns `LiveSupportPublicConfig`; `GET /api/dashboard/admin` includes `liveSupportStatus`; `POST /api/dashboard/admin { action: 'update_live_support_settings', liveSupportEnabled, liveSupportPropertyId, liveSupportWidgetId, liveSupportPrefillVisitor, liveSupportDashboardUrl }` is admin-only and audited.
+
+## 16f. Blog management, SEO & social links
+
+- **Blog CRUD (admin)**: Admin → **Blog** lists every post with search across title, slug, category, author, summary and SEO keywords. `New Post` / `Edit` open a modal with title, auto-slug, category, author, date, summary, content, cover image (filename in `public/images`, `/path`, or `https://` URL), status (`published` / `draft`) and SEO overrides. Posts live in `store.blogs`; `GET /api/dashboard/admin` returns `blogs`. Only non-draft posts appear on `/blog`, `/blog/[slug]`, the sitemap and `llms.txt`; drafts return `404` on the public post URL.
+- **Blog SEO**: `/blog` has its own canonical, Open Graph/Twitter metadata and `Blog` JSON-LD. `/blog/[slug]` uses `generateMetadata` (per-post meta title/description/keywords) and renders `BlogPosting` + `BreadcrumbList` JSON-LD. Article content supports blank-line paragraphs, `##`/`###` headings and `- ` bullet lists.
+- **SEO settings**: `settings.seo` (`SeoSettings`) drives `app/layout.tsx` `generateMetadata` (title, description, keywords, canonical, robots/noindex, Google + Bing verification meta tags, Open Graph and X cards), `/sitemap.xml`, `/site.xml`, `/llms.txt` and `/robots.txt` (`app/robots.txt/route.ts` replaced `app/robots.ts`). `lib/seo.server.ts` normalises everything and the admin console edits it under **SEO & Social** (metadata, sitemap toggles/frequency/priority, robots disallow paths/extra lines/AI-crawler switch, live file links and free webmaster-tool links). Indexing off = `robots.txt` blocks all crawlers and root metadata emits `noindex`.
+- **Social links**: `settings.social` (`SocialLinks`) holds YouTube, Facebook, X, TikTok and Instagram URLs. Admin → **SEO & Social** edits them (`update_social_links`); the footer (`components/site-footer.tsx`) renders only the configured buttons and refreshes via `GET /api/site-config` so static pages stay current. The root Organization JSON-LD includes `sameAs`.
+- **Validation notes**: posts must have a title and content; slugs are de-duplicated (`-2`, `-3`…); social links must be valid URLs after `https://` normalisation; `seoSiteUrl` must start with `http://` or `https://`.
+
+## 16g. Cloudflare Turnstile bot protection
+
+- **Protected forms**: contact (`app/contact/page.tsx` → `POST /api/contact`), customer sign-in (`app/login/page.tsx` → `POST /api/auth/session { action: 'login' }`) and customer registration (`app/signup/signup-form.tsx` → `POST /api/auth/session { action: 'signup' }`). Each sends a `turnstileToken`; the server verifies it via `verifyTurnstileToken()` in `lib/turnstile.server.ts` before processing. Google OAuth and 2FA challenge steps are unchanged.
+- **Client widget**: `components/turnstile-widget.tsx` fetches `GET /api/turnstile/config` (no-store) and renders the Turnstile widget explicitly (`api.js?render=explicit`) only when enabled + both keys exist. It exposes `onToken`, `onActive` and `resetKey` (parents bump `resetKey` after any failed submit to request a fresh token).
+- **Settings**: `settings.turnstile` (`TurnstileSettings`: `{ enabled, siteKey, secretKey }`). Admin → **Settings → Security & 2FA** saves via `update_turnstile_settings`; `GET /api/dashboard/admin` returns `turnstileStatus` (public: no secret). Environment fallback: `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` / `TURNSTILE_ENABLED`. **When disabled or not fully configured, verification is skipped so forms keep working** — configure both keys to enforce the widget.
+- **Verification**: server POSTs `secret`, `response` and `remoteip` to `https://challenges.cloudflare.com/turnstile/v0/siteverify`. Missing/expired/invalid tokens return `400` with a user-facing error. Use Cloudflare's documented test keys for local testing (`1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` always pass).
 
 ## 17. Change-safety rules for agents
 

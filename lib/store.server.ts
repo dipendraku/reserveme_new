@@ -1347,6 +1347,62 @@ function createSeedStore(): ReserveStore {
       otpEnabled: true,
       notificationsEnabled: true,
     },
+    liveSupport: {
+      enabled: true,
+      propertyId: '57d436eacccb3b470cdd26a6',
+      widgetId: 'default',
+      prefillVisitor: true,
+      dashboardUrl: 'https://dashboard.tawk.to/',
+    },
+    turnstile: {
+      enabled: false,
+      siteKey: '',
+      secretKey: '',
+    },
+    seo: {
+      siteTitle: 'ReserveMe — Local Services & Verified Professional Booking Platform',
+      siteDescription:
+        'Discover verified local professionals on an interactive map, check live wait times and service pricing, and reserve appointments instantly on ReserveMe.',
+      keywords: [
+        'ReserveMe',
+        'local service booking',
+        'find local professionals',
+        'appointment scheduling',
+        'live queue wait time',
+        'salon and wellness booking',
+        'verified specialists map',
+      ],
+      siteUrl: 'https://reserveme.org',
+      ogImageUrl: '/assets/aistudio/logo_f7b24cd0.png',
+      twitterHandle: '',
+      googleSiteVerification: '',
+      bingSiteVerification: '',
+      indexingEnabled: true,
+      allowAiCrawlers: true,
+      disallowPaths: [
+        '/api/',
+        '/admin',
+        '/dashboard',
+        '/customer',
+        '/auth/',
+        '/login',
+        '/signup',
+        '/pricing',
+      ],
+      robotsExtraLines: '',
+      sitemapIncludeStaticPages: true,
+      sitemapIncludeProviders: true,
+      sitemapIncludeBlog: true,
+      sitemapChangeFrequency: 'daily',
+      sitemapPriority: 0.8,
+    },
+    social: {
+      youtube: '',
+      facebook: '',
+      x: '',
+      tiktok: '',
+      instagram: '',
+    },
   };
 
   const defaultDemoHash = hashPassword('Reserve123!');
@@ -1655,6 +1711,14 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
     passwordHashes: parsed.passwordHashes ?? seed.passwordHashes,
     emailLogs: parsed.emailLogs ?? seed.emailLogs,
     whatsappLogs: parsed.whatsappLogs ?? seed.whatsappLogs,
+    blogs: (Array.isArray(parsed.blogs) ? parsed.blogs : seed.blogs).map((post) => ({
+      ...post,
+      status: post.status === 'draft' ? 'draft' : 'published',
+      metaTitle: post.metaTitle ?? '',
+      metaDescription: post.metaDescription ?? '',
+      metaKeywords: post.metaKeywords ?? '',
+      updatedAt: post.updatedAt ?? post.publishedAt,
+    })),
     subscriptionPlans:
       Array.isArray(parsed.subscriptionPlans) && parsed.subscriptionPlans.length > 0
         ? parsed.subscriptionPlans
@@ -1702,6 +1766,28 @@ function hydrateStore(parsed: ReserveStore): ReserveStore {
       sms: {
         ...seed.settings.sms,
         ...(parsed.settings?.sms ?? {}),
+      },
+      liveSupport: {
+        ...seed.settings.liveSupport,
+        ...(parsed.settings?.liveSupport ?? {}),
+      },
+      turnstile: {
+        ...seed.settings.turnstile,
+        ...(parsed.settings?.turnstile ?? {}),
+      },
+      seo: {
+        ...seed.settings.seo,
+        ...(parsed.settings?.seo ?? {}),
+        keywords: Array.isArray(parsed.settings?.seo?.keywords)
+          ? parsed.settings.seo.keywords
+          : seed.settings.seo.keywords,
+        disallowPaths: Array.isArray(parsed.settings?.seo?.disallowPaths)
+          ? parsed.settings.seo.disallowPaths
+          : seed.settings.seo.disallowPaths,
+      },
+      social: {
+        ...seed.settings.social,
+        ...(parsed.settings?.social ?? {}),
       },
       mobile: {
         ...seed.settings.mobile,
@@ -1822,6 +1908,11 @@ export function getStore(): ReserveStore {
     !globalForStore.__reserveStore.settings.units ||
     !globalForStore.__reserveStore.settings.smtp ||
     !globalForStore.__reserveStore.settings.sms ||
+    !globalForStore.__reserveStore.settings.liveSupport ||
+    !globalForStore.__reserveStore.settings.turnstile ||
+    !globalForStore.__reserveStore.settings.seo ||
+    !globalForStore.__reserveStore.settings.social ||
+    !Array.isArray(globalForStore.__reserveStore.blogs) ||
     !globalForStore.__reserveStore.settings.mobile ||
     !globalForStore.__reserveStore.settings.twoFactorPolicy ||
     !globalForStore.__reserveStore.twoFactorSecrets ||

@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   BadgeCheck,
   BarChart3,
+  BookOpen,
   Building2,
   CalendarCheck,
   Check,
@@ -15,10 +16,12 @@ import {
   CreditCard,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   Gem,
   Globe2,
+  Headphones,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -60,11 +63,13 @@ import { formatDateLabel, formatTime12h } from '@/lib/format';
 import type {
   AdminServiceSummary,
   AuditLogRecord,
+  BlogPost,
   BookingRecord,
   BookingStatus,
   CommissionCharge,
   CommissionModel,
   EmailLogRecord,
+  LiveSupportPublicConfig,
   LocalAddressEntry,
   MobileAppRelease,
   PlatformSettings,
@@ -76,6 +81,7 @@ import type {
   SmtpPublicConfig,
   SubscriptionPlan,
   SubscriptionStatus,
+  TurnstilePublicConfig,
   UserAccount,
   UserRole,
   WhatsappLogRecord,
@@ -124,6 +130,7 @@ interface AdminPayload {
   suspendedProviders?: SuspendedProviderAccount[];
   bookings: BookingRecord[];
   reviews: ReviewRecord[];
+  blogs: BlogPost[];
   emailLogs: EmailLogRecord[];
   whatsappLogs: WhatsappLogRecord[];
   localAddresses: LocalAddressEntry[];
@@ -131,6 +138,8 @@ interface AdminPayload {
   smtpStatus: SmtpPublicConfig;
   smsStatus: SmsPublicConfig;
   whatsappStatus: WhatsappPublicConfig;
+  liveSupportStatus: LiveSupportPublicConfig;
+  turnstileStatus: TurnstilePublicConfig;
   mobileApp: MobileAppRelease;
   mobileStatus: {
     enabled: boolean;
@@ -160,6 +169,19 @@ interface AdminPayload {
     chargeCount: number;
   }>;
   commissionPaymentMethods: string[];
+}
+
+function slugifyBlogInput(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 90);
 }
 
 function generateReadablePassword(length = 12): string {
@@ -273,6 +295,66 @@ export default function AdminDashboardPage() {
   const [waWebhookUrl, setWaWebhookUrl] = useState('');
   const [waTestTo, setWaTestTo] = useState('');
   const [waTesting, setWaTesting] = useState(false);
+
+  // Live support (tawk.to widget + embedded agent dashboard)
+  const [liveSupportEnabled, setLiveSupportEnabled] = useState(true);
+  const [liveSupportPropertyId, setLiveSupportPropertyId] = useState('');
+  const [liveSupportWidgetId, setLiveSupportWidgetId] = useState('default');
+  const [liveSupportPrefillVisitor, setLiveSupportPrefillVisitor] = useState(true);
+  const [liveSupportDashboardUrl, setLiveSupportDashboardUrl] = useState(
+    'https://dashboard.tawk.to/'
+  );
+  const [liveSupportCopied, setLiveSupportCopied] = useState(false);
+  const [liveSupportDashboardKey, setLiveSupportDashboardKey] = useState(0);
+  const [liveSupportWidgetLoaded, setLiveSupportWidgetLoaded] = useState(false);
+
+  // Cloudflare Turnstile bot protection
+  const [turnstileEnabled, setTurnstileEnabled] = useState(false);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
+  const [turnstileSecretKey, setTurnstileSecretKey] = useState('');
+  const [turnstileClearSecretKey, setTurnstileClearSecretKey] = useState(false);
+
+  // Blog management
+  const [blogSearch, setBlogSearch] = useState('');
+  const [blogEditorOpen, setBlogEditorOpen] = useState(false);
+  const [editingBlogId, setEditingBlogId] = useState<string | null>(null);
+  const [blogTitle, setBlogTitle] = useState('');
+  const [blogSlug, setBlogSlug] = useState('');
+  const [blogCategory, setBlogCategory] = useState('Operations');
+  const [blogAuthorName, setBlogAuthorName] = useState('');
+  const [blogPublishedAt, setBlogPublishedAt] = useState('');
+  const [blogSummary, setBlogSummary] = useState('');
+  const [blogContent, setBlogContent] = useState('');
+  const [blogImageFileName, setBlogImageFileName] = useState('');
+  const [blogStatus, setBlogStatus] = useState<'published' | 'draft'>('published');
+  const [blogMetaTitle, setBlogMetaTitle] = useState('');
+  const [blogMetaDescription, setBlogMetaDescription] = useState('');
+  const [blogMetaKeywords, setBlogMetaKeywords] = useState('');
+  const [blogSaving, setBlogSaving] = useState(false);
+
+  // SEO & social media drafts
+  const [seoSiteTitle, setSeoSiteTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
+  const [seoKeywords, setSeoKeywords] = useState('');
+  const [seoSiteUrl, setSeoSiteUrl] = useState('https://reserveme.org');
+  const [seoOgImageUrl, setSeoOgImageUrl] = useState('/assets/aistudio/logo_f7b24cd0.png');
+  const [seoTwitterHandle, setSeoTwitterHandle] = useState('');
+  const [seoGoogleVerification, setSeoGoogleVerification] = useState('');
+  const [seoBingVerification, setSeoBingVerification] = useState('');
+  const [seoIndexingEnabled, setSeoIndexingEnabled] = useState(true);
+  const [seoAllowAiCrawlers, setSeoAllowAiCrawlers] = useState(true);
+  const [seoDisallowPaths, setSeoDisallowPaths] = useState('');
+  const [seoRobotsExtraLines, setSeoRobotsExtraLines] = useState('');
+  const [seoSitemapIncludeStaticPages, setSeoSitemapIncludeStaticPages] = useState(true);
+  const [seoSitemapIncludeProviders, setSeoSitemapIncludeProviders] = useState(true);
+  const [seoSitemapIncludeBlog, setSeoSitemapIncludeBlog] = useState(true);
+  const [seoSitemapChangeFrequency, setSeoSitemapChangeFrequency] = useState('daily');
+  const [seoSitemapPriority, setSeoSitemapPriority] = useState('0.8');
+  const [socialYoutube, setSocialYoutube] = useState('');
+  const [socialFacebook, setSocialFacebook] = useState('');
+  const [socialX, setSocialX] = useState('');
+  const [socialTiktok, setSocialTiktok] = useState('');
+  const [socialInstagram, setSocialInstagram] = useState('');
 
   // Mobile app access
   const [mobileConfig, setMobileConfig] = useState<{
@@ -523,6 +605,51 @@ export default function AdminDashboardPage() {
     setWaMarketingTemplateLang(wa?.marketingTemplateLang || 'en');
     setWaWebhookUrl(wa?.webhookUrl || '');
 
+    const liveSupport = data.settings.liveSupport;
+    const liveSupportStatus = data.liveSupportStatus;
+    setLiveSupportEnabled(Boolean(liveSupportStatus?.enabled ?? liveSupport?.enabled));
+    setLiveSupportPropertyId(liveSupport?.propertyId || liveSupportStatus?.propertyId || '');
+    setLiveSupportWidgetId(liveSupport?.widgetId || liveSupportStatus?.widgetId || 'default');
+    setLiveSupportPrefillVisitor(liveSupport?.prefillVisitor !== false);
+    setLiveSupportDashboardUrl(
+      liveSupport?.dashboardUrl ||
+        liveSupportStatus?.dashboardUrl ||
+        'https://dashboard.tawk.to/'
+    );
+
+    const turnstile = data.settings.turnstile;
+    const turnstileStatus = data.turnstileStatus;
+    setTurnstileEnabled(Boolean(turnstileStatus?.enabled ?? turnstile?.enabled));
+    setTurnstileSiteKey(turnstile?.siteKey || turnstileStatus?.siteKey || '');
+    setTurnstileSecretKey('');
+    setTurnstileClearSecretKey(false);
+
+    const seo = data.settings.seo;
+    setSeoSiteTitle(seo?.siteTitle || '');
+    setSeoDescription(seo?.siteDescription || '');
+    setSeoKeywords((seo?.keywords ?? []).join(', '));
+    setSeoSiteUrl(seo?.siteUrl || 'https://reserveme.org');
+    setSeoOgImageUrl(seo?.ogImageUrl || '/assets/aistudio/logo_f7b24cd0.png');
+    setSeoTwitterHandle(seo?.twitterHandle || '');
+    setSeoGoogleVerification(seo?.googleSiteVerification || '');
+    setSeoBingVerification(seo?.bingSiteVerification || '');
+    setSeoIndexingEnabled(seo?.indexingEnabled !== false);
+    setSeoAllowAiCrawlers(seo?.allowAiCrawlers !== false);
+    setSeoDisallowPaths((seo?.disallowPaths ?? []).join('\n'));
+    setSeoRobotsExtraLines(seo?.robotsExtraLines || '');
+    setSeoSitemapIncludeStaticPages(seo?.sitemapIncludeStaticPages !== false);
+    setSeoSitemapIncludeProviders(seo?.sitemapIncludeProviders !== false);
+    setSeoSitemapIncludeBlog(seo?.sitemapIncludeBlog !== false);
+    setSeoSitemapChangeFrequency(seo?.sitemapChangeFrequency || 'daily');
+    setSeoSitemapPriority(String(seo?.sitemapPriority ?? 0.8));
+
+    const social = data.settings.social;
+    setSocialYoutube(social?.youtube || '');
+    setSocialFacebook(social?.facebook || '');
+    setSocialX(social?.x || '');
+    setSocialTiktok(social?.tiktok || '');
+    setSocialInstagram(social?.instagram || '');
+
     if (data.settings.categories.length > 0) {
       setNewProCategory((prev) =>
         data.settings.categories.includes(prev) ? prev : data.settings.categories[0]
@@ -727,6 +854,60 @@ export default function AdminDashboardPage() {
     } finally {
       setWaTesting(false);
     }
+  };
+
+  const liveSupportEmbedUrl = useMemo(() => {
+    const propertyId = liveSupportPropertyId.trim();
+    const widgetId = liveSupportWidgetId.trim() || 'default';
+    return propertyId ? `https://embed.tawk.to/${propertyId}/${widgetId}` : '';
+  }, [liveSupportPropertyId, liveSupportWidgetId]);
+
+  const liveSupportSnippet = liveSupportEmbedUrl
+    ? `<script async src="${liveSupportEmbedUrl}" charset="UTF-8" crossorigin="*"></script>`
+    : '';
+
+  useEffect(() => {
+    const check = () => {
+      setLiveSupportWidgetLoaded(
+        Boolean(window.Tawk_API && document.getElementById('tawkto-embed-script'))
+      );
+    };
+    check();
+    const interval = window.setInterval(check, 1500);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const handleSaveLiveSupportSettings = async () => {
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_live_support_settings',
+      liveSupportEnabled,
+      liveSupportPropertyId,
+      liveSupportWidgetId,
+      liveSupportPrefillVisitor,
+      liveSupportDashboardUrl,
+    });
+    if (result?.message) showNotice(result.message);
+    window.dispatchEvent(new Event('reserveme:live-support-updated'));
+  };
+
+  const handleCopyLiveSupportSnippet = async () => {
+    if (!liveSupportSnippet) return;
+    try {
+      await navigator.clipboard.writeText(liveSupportSnippet);
+      setLiveSupportCopied(true);
+      setTimeout(() => setLiveSupportCopied(false), 2500);
+    } catch {
+      // Ignore clipboard failures in restricted browsers
+    }
+  };
+
+  const handleOpenLiveChatWidget = () => {
+    if (window.Tawk_API && typeof window.Tawk_API.maximize === 'function') {
+      window.Tawk_API.maximize();
+      showNotice('Opened the live support chat widget.');
+      return;
+    }
+    showNotice('The chat widget is not loaded yet. Save valid tawk.to IDs and reload the page.');
   };
 
   const loadMobileConfig = async () => {
@@ -1069,6 +1250,137 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const openBlogEditor = (post?: BlogPost) => {
+    if (post) {
+      setEditingBlogId(post.id);
+      setBlogTitle(post.title);
+      setBlogSlug(post.slug);
+      setBlogCategory(post.category || 'Operations');
+      setBlogAuthorName(post.authorName || '');
+      setBlogPublishedAt((post.publishedAt || '').slice(0, 10));
+      setBlogSummary(post.summary || '');
+      setBlogContent(post.content || '');
+      setBlogImageFileName(post.imageFileName || '');
+      setBlogStatus(post.status === 'draft' ? 'draft' : 'published');
+      setBlogMetaTitle(post.metaTitle || '');
+      setBlogMetaDescription(post.metaDescription || '');
+      setBlogMetaKeywords(post.metaKeywords || '');
+    } else {
+      setEditingBlogId(null);
+      setBlogTitle('');
+      setBlogSlug('');
+      setBlogCategory('Operations');
+      setBlogAuthorName(payload?.user.name ?? '');
+      setBlogPublishedAt(new Date().toISOString().slice(0, 10));
+      setBlogSummary('');
+      setBlogContent('');
+      setBlogImageFileName('');
+      setBlogStatus('published');
+      setBlogMetaTitle('');
+      setBlogMetaDescription('');
+      setBlogMetaKeywords('');
+    }
+    setError(null);
+    setBlogEditorOpen(true);
+  };
+
+  const handleSaveBlogPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (blogSaving) return;
+    setBlogSaving(true);
+    try {
+      const blogBody = {
+        blogTitle: blogTitle.trim(),
+        blogSlug: blogSlug.trim(),
+        blogCategory: blogCategory.trim(),
+        blogAuthorName: blogAuthorName.trim(),
+        blogPublishedAt,
+        blogSummary: blogSummary.trim(),
+        blogContent: blogContent.trim(),
+        blogImageFileName: blogImageFileName.trim(),
+        blogStatus,
+        blogMetaTitle: blogMetaTitle.trim(),
+        blogMetaDescription: blogMetaDescription.trim(),
+        blogMetaKeywords: blogMetaKeywords.trim(),
+      };
+      const result = await runAdminMutation<{ message?: string }>(
+        editingBlogId
+          ? { action: 'update_blog', blogId: editingBlogId, ...blogBody }
+          : { action: 'create_blog', ...blogBody }
+      );
+      if (result) {
+        if (result.message) showNotice(result.message);
+        setBlogEditorOpen(false);
+        setEditingBlogId(null);
+      }
+    } finally {
+      setBlogSaving(false);
+    }
+  };
+
+  const handleDeleteBlogPost = async (post: BlogPost) => {
+    if (!window.confirm(`Delete blog post "${post.title}"? This cannot be undone.`)) return;
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'delete_blog',
+      blogId: post.id,
+    });
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleSaveTurnstileSettings = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_turnstile_settings',
+      turnstileEnabled,
+      turnstileSiteKey: turnstileSiteKey.trim(),
+      turnstileSecretKey: turnstileSecretKey.trim() || undefined,
+      turnstileClearSecretKey,
+    });
+    setTurnstileSecretKey('');
+    setTurnstileClearSecretKey(false);
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleSaveSeoSettings = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_seo_settings',
+      seoSiteTitle: seoSiteTitle.trim(),
+      seoDescription: seoDescription.trim(),
+      seoKeywords,
+      seoSiteUrl: seoSiteUrl.trim(),
+      seoOgImageUrl: seoOgImageUrl.trim(),
+      seoTwitterHandle: seoTwitterHandle.trim(),
+      seoGoogleVerification: seoGoogleVerification.trim(),
+      seoBingVerification: seoBingVerification.trim(),
+      seoIndexingEnabled,
+      seoAllowAiCrawlers,
+      seoDisallowPaths,
+      seoRobotsExtraLines,
+      seoSitemapIncludeStaticPages,
+      seoSitemapIncludeProviders,
+      seoSitemapIncludeBlog,
+      seoSitemapChangeFrequency,
+      seoSitemapPriority: Number(seoSitemapPriority || 0.8),
+    });
+    if (result?.message) showNotice(result.message);
+  };
+
+  const handleSaveSocialLinks = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const result = await runAdminMutation<{ message?: string }>({
+      action: 'update_social_links',
+      socialLinks: {
+        youtube: socialYoutube.trim(),
+        facebook: socialFacebook.trim(),
+        x: socialX.trim(),
+        tiktok: socialTiktok.trim(),
+        instagram: socialInstagram.trim(),
+      },
+    });
+    if (result?.message) showNotice(result.message);
+  };
+
   const navItems: WorkspaceNavItem[] = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
     {
@@ -1110,10 +1422,23 @@ export default function AdminDashboardPage() {
       icon: MessageSquareWarning,
       badgeCount: payload?.metrics.flaggedReviewsCount,
     },
+    {
+      id: 'live-support',
+      label: 'Live Support',
+      icon: Headphones,
+      badgeCount: payload?.liveSupportStatus?.configured ? undefined : 1,
+    },
+    {
+      id: 'blog',
+      label: 'Blog',
+      icon: BookOpen,
+      badgeCount: payload?.blogs?.length,
+    },
     { id: 'marketing', label: 'Marketing', icon: Megaphone },
     { id: 'reports', label: 'Reports', icon: BarChart3, group: 'Report & Views' },
     { id: 'views', label: 'Views', icon: LineChart },
     { id: 'subscriptions', label: 'Subscriptions', icon: Gem, group: 'System' },
+    { id: 'seo', label: 'SEO & Social', icon: Globe2 },
     { id: 'settings', label: 'Settings', icon: Settings2 },
     { id: 'users', label: 'Users & Roles', icon: Users, badgeCount: payload?.metrics.totalUsers },
     { id: 'audit-logs', label: 'Audit Logs', icon: ClipboardList },
@@ -1124,6 +1449,18 @@ export default function AdminDashboardPage() {
       badgeCount: payload?.smtpStatus?.configured ? undefined : 1,
     },
   ];
+
+  const filteredBlogs = useMemo(() => {
+    const q = blogSearch.trim().toLowerCase();
+    const list = payload?.blogs ?? [];
+    if (!q) return list;
+    return list.filter((post) =>
+      [post.title, post.slug, post.category, post.authorName, post.summary, post.metaKeywords ?? '']
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [payload, blogSearch]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -1295,6 +1632,10 @@ export default function AdminDashboardPage() {
   const proCountryServed =
     proCountries.includes(proCountry) &&
     servedCountryNames.some((name) => addrMatches(name, proCountry));
+
+  const liveSupportActive = Boolean(
+    payload?.liveSupportStatus?.enabled && payload?.liveSupportStatus?.configured
+  );
 
   return (
     <WorkspaceShell
@@ -4492,6 +4833,894 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
+          {activeTab === 'blog' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-semibold text-[#0A1628]">Blog Management</h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Create, edit, search, publish or remove articles shown on the public{' '}
+                    <Link href="/blog" className="font-semibold text-[#0E63B0] hover:underline">
+                      /blog
+                    </Link>{' '}
+                    pages.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href="/blog"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <Eye className="size-3.5" />
+                    <span>View Blog</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => openBlogEditor()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                  >
+                    <Plus className="size-3.5" />
+                    <span>New Post</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Total Posts</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0A1628] tabular-nums">
+                    {payload.blogs?.length ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Published</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-[#0D9488] tabular-nums">
+                    {(payload.blogs ?? []).filter((post) => post.status !== 'draft').length}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Drafts</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold text-amber-600 tabular-nums">
+                    {(payload.blogs ?? []).filter((post) => post.status === 'draft').length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="relative w-full max-w-md">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="search"
+                      value={blogSearch}
+                      onChange={(e) => setBlogSearch(e.target.value)}
+                      placeholder="Search posts by title, slug, category, author or SEO keywords…"
+                      aria-label="Search blog posts"
+                      className="h-10 w-full rounded-lg border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-[#0E63B0]"
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Showing {filteredBlogs.length} of {payload.blogs?.length ?? 0} posts
+                  </p>
+                </div>
+
+                {filteredBlogs.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center">
+                    <p className="text-sm font-semibold text-[#0A1628]">
+                      {blogSearch.trim() ? 'No posts match your search.' : 'No blog posts yet.'}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {blogSearch.trim()
+                        ? 'Try a different title, slug or keyword.'
+                        : 'Create your first article to start ranking on search engines.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[760px] text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                          <th className="px-3 py-2">Post</th>
+                          <th className="px-3 py-2">Category</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2">Published</th>
+                          <th className="px-3 py-2 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredBlogs.map((post) => (
+                          <tr key={post.id} className="border-b border-slate-100 last:border-0">
+                            <td className="max-w-[340px] px-3 py-3">
+                              <p className="font-semibold text-[#0A1628]">{post.title}</p>
+                              <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                                /blog/{post.slug}
+                              </p>
+                              <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500">
+                                {post.summary}
+                              </p>
+                            </td>
+                            <td className="px-3 py-3 text-slate-600">
+                              <p className="font-medium text-[#0A1628]">{post.category}</p>
+                              <p className="text-[11px] text-slate-400">{post.authorName}</p>
+                            </td>
+                            <td className="px-3 py-3">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  post.status === 'draft'
+                                    ? 'bg-amber-50 text-amber-700'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {post.status === 'draft' ? 'Draft' : 'Published'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3 text-slate-600">
+                              {formatDateLabel((post.publishedAt || '').slice(0, 10))}
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <a
+                                  href={`/blog/${post.slug}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  aria-label={`View ${post.title}`}
+                                  className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                                >
+                                  <Eye className="size-3.5" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => openBlogEditor(post)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-[#0A1628] hover:bg-slate-50"
+                                >
+                                  <Edit3 className="size-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteBlogPost(post)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 px-2.5 text-[11px] font-semibold text-red-600 hover:bg-red-50"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'live-support' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-semibold text-[#0A1628]">Live Support</h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Tawk.to live chat widget on every page, plus the agent dashboard for answering
+                    visitors.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenLiveChatWidget}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0E63B0] px-3.5 text-xs font-semibold text-white hover:bg-[#0A4A8A]"
+                  >
+                    <MessageCircle className="size-3.5" />
+                    <span>Open chat widget</span>
+                  </button>
+                  <a
+                    href={
+                      payload.liveSupportStatus?.dashboardUrl || 'https://dashboard.tawk.to/'
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    <span>Open tawk.to dashboard</span>
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Chat widget</p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span
+                      className={`size-2 rounded-full ${
+                        liveSupportActive ? 'bg-[#0D9488]' : 'bg-slate-300'
+                      }`}
+                    />
+                    <p className="text-sm font-semibold text-[#0A1628]">
+                      {liveSupportActive
+                        ? 'Live on every page'
+                        : payload.liveSupportStatus?.enabled
+                          ? 'Needs tawk.to IDs'
+                          : 'Disabled'}
+                    </p>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {liveSupportWidgetLoaded
+                      ? 'Widget loaded in this browser'
+                      : 'Widget not detected in this tab'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Property ID</p>
+                  <p className="mt-2 truncate font-mono text-sm font-semibold text-[#0A1628]">
+                    {payload.liveSupportStatus?.propertyId || 'Not set'}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    First segment of the embed URL
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Widget ID</p>
+                  <p className="mt-2 truncate font-mono text-sm font-semibold text-[#0A1628]">
+                    {payload.liveSupportStatus?.widgetId || 'Not set'}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">Usually default</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <p className="text-xs font-medium text-slate-500">Visitor prefill</p>
+                  <p className="mt-2 text-sm font-semibold text-[#0A1628]">
+                    {payload.liveSupportStatus?.prefillVisitor ? 'Name & email' : 'Anonymous'}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Signed-in visitors are identified to agents
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-5 xl:grid-cols-5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveLiveSupportSettings();
+                  }}
+                  className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 xl:col-span-2"
+                >
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Widget configuration
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Saved here first; <code className="font-mono">TAWKTO_*</code> environment
+                      variables fill in any blank field.
+                    </p>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={liveSupportEnabled}
+                      onChange={(e) => setLiveSupportEnabled(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="font-semibold text-[#0A1628]">
+                        Enable live chat widget
+                      </strong>
+                      <span className="mt-0.5 block text-slate-500">
+                        Shows the tawk.to chat bubble on public pages, auth screens and every
+                        dashboard.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Property ID
+                    </label>
+                    <input
+                      type="text"
+                      value={liveSupportPropertyId}
+                      onChange={(e) => setLiveSupportPropertyId(e.target.value)}
+                      placeholder="57d436eacccb3b470cdd26a6"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">Widget ID</label>
+                    <input
+                      type="text"
+                      value={liveSupportWidgetId}
+                      onChange={(e) => setLiveSupportWidgetId(e.target.value)}
+                      placeholder="default"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Second segment of the embed URL — usually <code className="font-mono">default</code>.
+                    </p>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={liveSupportPrefillVisitor}
+                      onChange={(e) => setLiveSupportPrefillVisitor(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="font-semibold text-[#0A1628]">
+                        Prefill signed-in visitor details
+                      </strong>
+                      <span className="mt-0.5 block text-slate-500">
+                        Sends the account name and email to the chat widget so agents know who
+                        they are talking to.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Agent dashboard URL
+                    </label>
+                    <input
+                      type="url"
+                      value={liveSupportDashboardUrl}
+                      onChange={(e) => setLiveSupportDashboardUrl(e.target.value)}
+                      placeholder="https://dashboard.tawk.to/"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Embedded on the right. Paste a property inbox URL to jump straight to your
+                      chats.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#0A1628]">Embed URL</p>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLiveSupportSnippet()}
+                        disabled={!liveSupportSnippet}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-[#0A1628] hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        {liveSupportCopied ? (
+                          <Check className="size-3.5 text-[#0D9488]" />
+                        ) : (
+                          <Copy className="size-3.5" />
+                        )}
+                        <span>{liveSupportCopied ? 'Copied' : 'Copy snippet'}</span>
+                      </button>
+                    </div>
+                    <p className="mt-1 break-all font-mono text-[11px] text-slate-600">
+                      {liveSupportEmbedUrl || 'Set a Property ID to generate the embed URL.'}
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Toggling and prefill changes apply immediately; changing the IDs takes effect
+                      on the next page load.
+                    </p>
+                  </div>
+
+                  {payload.liveSupportStatus?.source === 'environment' && (
+                    <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                      Some values are coming from <code className="font-mono">TAWKTO_*</code>{' '}
+                      environment variables. Values saved here win; clear the console field to fall
+                      back to the environment.
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                    >
+                      Save live support settings
+                    </button>
+                  </div>
+                </form>
+
+                <section className="rounded-xl border border-slate-200 bg-white p-5 xl:col-span-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-[#0A1628]">
+                        Agent dashboard
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Answer live chats from tawk.to. The dashboard needs your tawk.to agent
+                        login; if the frame stays blank, open it in a new tab.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLiveSupportDashboardKey((key) => key + 1)}
+                        aria-label="Reload tawk.to dashboard"
+                        className="inline-flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      >
+                        <RefreshCw className="size-3.5" />
+                      </button>
+                      <a
+                        href={
+                          payload.liveSupportStatus?.dashboardUrl || 'https://dashboard.tawk.to/'
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                      >
+                        <ExternalLink className="size-3.5" />
+                        <span>Open</span>
+                      </a>
+                    </div>
+                  </div>
+                  <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                    <iframe
+                      key={`${payload.liveSupportStatus?.dashboardUrl ?? ''}-${liveSupportDashboardKey}`}
+                      title="Tawk.to live support dashboard"
+                      src={
+                        payload.liveSupportStatus?.dashboardUrl || 'https://dashboard.tawk.to/'
+                      }
+                      className="h-[720px] w-full"
+                      allow="clipboard-read; clipboard-write; microphone; camera"
+                      referrerPolicy="no-referrer-when-downgrade"
+                    />
+                  </div>
+                  <p className="mt-3 text-[11px] text-slate-500">
+                    Tip: to go straight to your property inbox, sign in at dashboard.tawk.to, copy
+                    the inbox URL and paste it into Agent dashboard URL.
+                  </p>
+                </section>
+              </div>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-5">
+                <h3 className="text-sm font-semibold text-[#0A1628]">
+                  Where to find your tawk.to IDs
+                </h3>
+                <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-slate-600">
+                  <li>
+                    Sign in at <span className="font-mono">dashboard.tawk.to</span> and open{' '}
+                    <strong className="font-semibold text-[#0A1628]">
+                      Administration → Channels → Chat Widget
+                    </strong>
+                    .
+                  </li>
+                  <li>Open the Widget Code tab.</li>
+                  <li>
+                    Copy the two segments of{' '}
+                    <span className="font-mono">embed.tawk.to/&lt;Property ID&gt;/&lt;Widget ID&gt;</span>{' '}
+                    into the fields on the left.
+                  </li>
+                </ol>
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'seo' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-semibold text-[#0A1628]">SEO &amp; Social Media</h1>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Manage search engine metadata, sitemap.xml, robots.txt and the social buttons
+                    shown in the site footer.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="/robots.txt"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <span>robots.txt</span>
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  <a
+                    href="/sitemap.xml"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <span>sitemap.xml</span>
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                  <a
+                    href="/site.xml"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0A1628] hover:bg-slate-50"
+                  >
+                    <span>site.xml</span>
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid gap-5 xl:grid-cols-2">
+                <form
+                  onSubmit={(e) => void handleSaveSeoSettings(e)}
+                  className="space-y-5 rounded-xl border border-slate-200 bg-white p-6"
+                >
+                  <div>
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Search engine metadata
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Used for page titles, meta descriptions, Open Graph and X/Twitter cards across
+                      the site.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Site title
+                    </label>
+                    <input
+                      type="text"
+                      value={seoSiteTitle}
+                      onChange={(e) => setSeoSiteTitle(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Meta description
+                    </label>
+                    <textarea
+                      value={seoDescription}
+                      onChange={(e) => setSeoDescription(e.target.value)}
+                      rows={3}
+                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Aim for 140–160 characters. Shown in Google results and social previews.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Keywords (comma separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={seoKeywords}
+                      onChange={(e) => setSeoKeywords(e.target.value)}
+                      placeholder="local services, appointment booking, salon"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Canonical site URL
+                      </label>
+                      <input
+                        type="url"
+                        value={seoSiteUrl}
+                        onChange={(e) => setSeoSiteUrl(e.target.value)}
+                        placeholder="https://reserveme.org"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Social share image URL
+                      </label>
+                      <input
+                        type="text"
+                        value={seoOgImageUrl}
+                        onChange={(e) => setSeoOgImageUrl(e.target.value)}
+                        placeholder="/assets/aistudio/logo_f7b24cd0.png"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        X / Twitter handle
+                      </label>
+                      <input
+                        type="text"
+                        value={seoTwitterHandle}
+                        onChange={(e) => setSeoTwitterHandle(e.target.value)}
+                        placeholder="@reserveme"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Google Search Console verification code
+                      </label>
+                      <input
+                        type="text"
+                        value={seoGoogleVerification}
+                        onChange={(e) => setSeoGoogleVerification(e.target.value)}
+                        placeholder="google-site-verification value"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Bing Webmaster Tools verification code
+                      </label>
+                      <input
+                        type="text"
+                        value={seoBingVerification}
+                        onChange={(e) => setSeoBingVerification(e.target.value)}
+                        placeholder="msvalidate.01 value"
+                        className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+                    <p className="text-xs font-semibold text-[#0A1628]">
+                      Sitemap (/sitemap.xml &amp; /site.xml)
+                    </p>
+                    {[
+                      {
+                        checked: seoSitemapIncludeStaticPages,
+                        set: setSeoSitemapIncludeStaticPages,
+                        label: 'Include static pages (home, find-pro, book, blog, industries…)',
+                      },
+                      {
+                        checked: seoSitemapIncludeProviders,
+                        set: setSeoSitemapIncludeProviders,
+                        label: 'Include listed professional profiles',
+                      },
+                      {
+                        checked: seoSitemapIncludeBlog,
+                        set: setSeoSitemapIncludeBlog,
+                        label: 'Include published blog articles',
+                      },
+                    ].map((option) => (
+                      <label key={option.label} className="flex items-start gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={option.checked}
+                          onChange={(e) => option.set(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>{option.label}</span>
+                      </label>
+                    ))}
+                    <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Default change frequency
+                        </label>
+                        <select
+                          value={seoSitemapChangeFrequency}
+                          onChange={(e) => setSeoSitemapChangeFrequency(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                        >
+                          {['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'].map(
+                            (freq) => (
+                              <option key={freq} value={freq}>
+                                {freq}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Default priority (0–1)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min={0}
+                          max={1}
+                          value={seoSitemapPriority}
+                          onChange={(e) => setSeoSitemapPriority(e.target.value)}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-slate-200 p-3">
+                    <p className="text-xs font-semibold text-[#0A1628]">robots.txt</p>
+                    <label className="flex items-start gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={seoIndexingEnabled}
+                        onChange={(e) => setSeoIndexingEnabled(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#0A1628]">
+                          Allow search engines to index this site
+                        </strong>
+                        <span className="mt-0.5 block text-slate-500">
+                          When off, robots.txt blocks all crawlers and pages send noindex.
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={seoAllowAiCrawlers}
+                        onChange={(e) => setSeoAllowAiCrawlers(e.target.checked)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <strong className="font-semibold text-[#0A1628]">
+                          Allow AI answer crawlers
+                        </strong>
+                        <span className="mt-0.5 block text-slate-500">
+                          GPTBot, ClaudeBot, PerplexityBot, OAI-SearchBot and others.
+                        </span>
+                      </span>
+                    </label>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Disallowed paths (one per line)
+                      </label>
+                      <textarea
+                        value={seoDisallowPaths}
+                        onChange={(e) => setSeoDisallowPaths(e.target.value)}
+                        rows={5}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Extra robots.txt lines (appended verbatim)
+                      </label>
+                      <textarea
+                        value={seoRobotsExtraLines}
+                        onChange={(e) => setSeoRobotsExtraLines(e.target.value)}
+                        rows={3}
+                        placeholder={'User-agent: BadBot\nDisallow: /'}
+                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                    >
+                      Save SEO settings
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-5">
+                  <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Live SEO files
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Changes saved above apply immediately — no redeploy needed.
+                    </p>
+                    <div className="grid gap-2 text-xs">
+                      {[
+                        {
+                          href: '/robots.txt',
+                          label: 'robots.txt',
+                          hint: 'Crawler rules built from the settings on the left.',
+                        },
+                        {
+                          href: '/sitemap.xml',
+                          label: 'sitemap.xml',
+                          hint: 'Standard XML sitemap for Google, Bing and other search engines.',
+                        },
+                        {
+                          href: '/site.xml',
+                          label: 'site.xml',
+                          hint: 'Alternate sitemap with the same entries.',
+                        },
+                        {
+                          href: '/llms.txt',
+                          label: 'llms.txt',
+                          hint: 'Plain-text summary for AI crawlers and assistants.',
+                        },
+                      ].map((file) => (
+                        <a
+                          key={file.href}
+                          href={file.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50"
+                        >
+                          <span>
+                            <span className="block font-mono font-semibold text-[#0A1628]">
+                              {file.label}
+                            </span>
+                            <span className="block text-[11px] text-slate-500">{file.hint}</span>
+                          </span>
+                          <ExternalLink className="size-3.5 shrink-0 text-[#0E63B0]" />
+                        </a>
+                      ))}
+                    </div>
+                  </section>
+
+                  <form
+                    onSubmit={(e) => void handleSaveSocialLinks(e)}
+                    className="space-y-4 rounded-xl border border-slate-200 bg-white p-5"
+                  >
+                    <div>
+                      <h2 className="text-base font-semibold text-[#0A1628]">
+                        Social media links
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Shown as buttons in the site footer. Leave a field blank to hide that
+                        button. Bare domains like <code className="font-mono">facebook.com/reserveme</code>{' '}
+                        are accepted.
+                      </p>
+                    </div>
+                    {[
+                      { label: 'YouTube', value: socialYoutube, set: setSocialYoutube, placeholder: 'https://youtube.com/@reserveme' },
+                      { label: 'Facebook', value: socialFacebook, set: setSocialFacebook, placeholder: 'https://facebook.com/reserveme' },
+                      { label: 'X (Twitter)', value: socialX, set: setSocialX, placeholder: 'https://x.com/reserveme' },
+                      { label: 'TikTok', value: socialTiktok, set: setSocialTiktok, placeholder: 'https://tiktok.com/@reserveme' },
+                      { label: 'Instagram', value: socialInstagram, set: setSocialInstagram, placeholder: 'https://instagram.com/reserveme' },
+                    ].map((field) => (
+                      <div key={field.label}>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          {field.label}
+                        </label>
+                        <input
+                          type="text"
+                          value={field.value}
+                          onChange={(e) => field.set(e.target.value)}
+                          placeholder={field.placeholder}
+                          className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                        />
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                      >
+                        Save social links
+                      </button>
+                    </div>
+                  </form>
+
+                  <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                    <h2 className="text-base font-semibold text-[#0A1628]">
+                      Free tools to boost SEO
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Submit the sitemap and verify the site with these free webmaster tools — the
+                      verification meta tags are managed above.
+                    </p>
+                    <div className="grid gap-2 text-xs">
+                      {[
+                        { href: 'https://search.google.com/search-console', label: 'Google Search Console' },
+                        { href: 'https://www.bing.com/webmasters', label: 'Bing Webmaster Tools' },
+                        { href: 'https://pagespeed.web.dev/', label: 'PageSpeed Insights' },
+                        { href: 'https://search.google.com/test/rich-results', label: 'Rich Results Test' },
+                        { href: 'https://validator.schema.org/', label: 'Schema Markup Validator' },
+                      ].map((tool) => (
+                        <a
+                          key={tool.href}
+                          href={tool.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0E63B0] hover:underline"
+                        >
+                          <span>{tool.label}</span>
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'settings' && (
             <div className="space-y-5">
               <div className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1.5">
@@ -6396,6 +7625,127 @@ export default function AdminDashboardPage() {
                       </div>
                     </section>
 
+                    <form
+                      onSubmit={(e) => void handleSaveTurnstileSettings(e)}
+                      className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="text-base font-semibold text-[#0A1628]">
+                            Cloudflare Turnstile Bot Protection
+                          </h2>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Adds the Cloudflare &quot;Verify you are human&quot; check to the
+                            contact form, customer sign-in form and customer registration form.
+                            When turned off, forms submit without a challenge.
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold ${
+                            payload.turnstileStatus?.configured
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : payload.turnstileStatus?.enabled
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {payload.turnstileStatus?.configured
+                            ? 'Protected'
+                            : payload.turnstileStatus?.enabled
+                              ? 'Needs keys'
+                              : 'Disabled'}
+                        </span>
+                      </div>
+
+                      <label className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                        <span>
+                          <span className="block text-sm font-semibold text-[#0A1628]">
+                            Enable Cloudflare Turnstile
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            Requires a Site Key and Secret Key from Cloudflare.
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={turnstileEnabled}
+                          onChange={(e) => setTurnstileEnabled(e.target.checked)}
+                          className="mt-0.5 size-5"
+                        />
+                      </label>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Site Key
+                          </label>
+                          <input
+                            type="text"
+                            value={turnstileSiteKey}
+                            onChange={(e) => setTurnstileSiteKey(e.target.value)}
+                            placeholder="0x4AAAAAAA..."
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Secret Key
+                          </label>
+                          <input
+                            type="password"
+                            value={turnstileSecretKey}
+                            onChange={(e) => setTurnstileSecretKey(e.target.value)}
+                            placeholder={
+                              payload.turnstileStatus?.secretKeyConfigured
+                                ? 'Secret key saved — leave blank to keep'
+                                : '0x4AAAAAAA...'
+                            }
+                            autoComplete="new-password"
+                            className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {payload.turnstileStatus?.secretKeyConfigured && (
+                        <label className="flex items-center gap-2 text-xs text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={turnstileClearSecretKey}
+                            onChange={(e) => setTurnstileClearSecretKey(e.target.checked)}
+                          />
+                          Clear the saved secret key
+                        </label>
+                      )}
+
+                      <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] leading-5 text-sky-900">
+                        Create a free widget in{' '}
+                        <a
+                          href="https://dash.cloudflare.com/"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-semibold underline"
+                        >
+                          Cloudflare Dashboard → Turnstile
+                        </a>{' '}
+                        (Managed Challenge or Invisible, domain = your site) and paste its Site Key
+                        and Secret Key here. You can also set{' '}
+                        <code className="font-mono">TURNSTILE_SITE_KEY</code> and{' '}
+                        <code className="font-mono">TURNSTILE_SECRET_KEY</code> in the environment.
+                        {payload.turnstileStatus?.source === 'environment' && (
+                          <> Keys are currently coming from the environment.</>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="inline-flex h-10 items-center rounded-lg bg-[#0A1628] px-5 text-xs font-semibold text-white hover:bg-[#0E63B0]"
+                        >
+                          Save Turnstile settings
+                        </button>
+                      </div>
+                    </form>
+
                     <AccountSecurity />
                   </div>
                 );
@@ -6430,6 +7780,216 @@ export default function AdminDashboardPage() {
           )}
         </>
       ) : null}
+
+      {/* Blog Editor Modal */}
+      {blogEditorOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1628]/45 p-4">
+          <form
+            onSubmit={handleSaveBlogPost}
+            className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-[#0A1628]">
+                  {editingBlogId ? 'Edit Blog Post' : 'New Blog Post'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Published posts appear on /blog and in the sitemap. Drafts stay hidden.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlogEditorOpen(false)}
+                aria-label="Close blog editor"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600">Title</label>
+                <input
+                  type="text"
+                  required
+                  value={blogTitle}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setBlogTitle(value);
+                    if (!editingBlogId && (!blogSlug || blogSlug === slugifyBlogInput(blogTitle))) {
+                      setBlogSlug(slugifyBlogInput(value));
+                    }
+                  }}
+                  placeholder="How to reduce salon wait times"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Slug</label>
+                <input
+                  type="text"
+                  value={blogSlug}
+                  onChange={(e) => setBlogSlug(e.target.value)}
+                  placeholder="auto-generated-from-title"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Public URL: /blog/{blogSlug || 'your-slug'}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Status</label>
+                <select
+                  value={blogStatus}
+                  onChange={(e) => setBlogStatus(e.target.value as 'published' | 'draft')}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                >
+                  <option value="published">Published</option>
+                  <option value="draft">Draft</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Category</label>
+                <input
+                  type="text"
+                  value={blogCategory}
+                  onChange={(e) => setBlogCategory(e.target.value)}
+                  placeholder="Operations"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Author</label>
+                <input
+                  type="text"
+                  value={blogAuthorName}
+                  onChange={(e) => setBlogAuthorName(e.target.value)}
+                  placeholder="Elena Vance"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Published date
+                </label>
+                <input
+                  type="date"
+                  value={blogPublishedAt}
+                  onChange={(e) => setBlogPublishedAt(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Cover image (filename, /path or https:// URL)
+                </label>
+                <input
+                  type="text"
+                  value={blogImageFileName}
+                  onChange={(e) => setBlogImageFileName(e.target.value)}
+                  placeholder="studio_detail_1.jpg"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Summary</label>
+              <textarea
+                value={blogSummary}
+                onChange={(e) => setBlogSummary(e.target.value)}
+                rows={2}
+                placeholder="Short description shown on the blog list and in search results."
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Content</label>
+              <textarea
+                required
+                value={blogContent}
+                onChange={(e) => setBlogContent(e.target.value)}
+                rows={10}
+                placeholder={
+                  'Write the article body. Separate paragraphs with a blank line.\n\n## Subheading\n\n- Bullet point\n- Another point'
+                }
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm leading-relaxed"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Supports blank-line paragraphs, <code className="font-mono">## Headings</code> and{' '}
+                <code className="font-mono">- bullet lists</code>.
+              </p>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-semibold text-[#0A1628]">SEO overrides (optional)</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Meta title
+                  </label>
+                  <input
+                    type="text"
+                    value={blogMetaTitle}
+                    onChange={(e) => setBlogMetaTitle(e.target.value)}
+                    placeholder={blogTitle || 'Defaults to the post title'}
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Meta keywords (comma separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={blogMetaKeywords}
+                    onChange={(e) => setBlogMetaKeywords(e.target.value)}
+                    placeholder="salon, wait time, booking"
+                    className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Meta description
+                  </label>
+                  <textarea
+                    value={blogMetaDescription}
+                    onChange={(e) => setBlogMetaDescription(e.target.value)}
+                    rows={2}
+                    placeholder="Defaults to the summary."
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setBlogEditorOpen(false)}
+                className="h-9 rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={blogSaving}
+                className="h-9 rounded-lg bg-[#0A1628] px-4 text-xs font-semibold text-white hover:bg-[#0E63B0] disabled:opacity-60"
+              >
+                {blogSaving
+                  ? 'Saving…'
+                  : editingBlogId
+                    ? 'Save Changes'
+                    : blogStatus === 'draft'
+                      ? 'Save Draft'
+                      : 'Publish Post'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Edit User Modal */}
       {editingUser && (

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useAppSession } from '@/components/app-providers';
 import { BrandLogo } from '@/components/brand-logo';
+import { TurnstileWidget } from '@/components/turnstile-widget';
 import { withLoading } from '@/lib/loading-bus';
 import { isSupabaseClientConfigured } from '@/lib/supabase.client';
 import { safeRedirectPath, startGoogleSignIn } from '@/lib/supabase-oauth';
@@ -65,6 +66,9 @@ function LoginContent() {
   const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
   const [otp, setOtp] = useState('');
   const [resendIn, setResendIn] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileActive, setTurnstileActive] = useState(false);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   // Mobile app hand-off: the app opens this page with ?mobile=1&key=… and expects
   // to be sent to /auth/mobile-handoff once the account is authenticated.
@@ -160,6 +164,10 @@ function LoginContent() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (turnstileActive && !turnstileToken) {
+      setError('Please complete the Cloudflare "Verify you are human" check.');
+      return;
+    }
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -168,7 +176,7 @@ function LoginContent() {
         fetch('/api/auth/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'login', email, password }),
+          body: JSON.stringify({ action: 'login', email, password, turnstileToken }),
         })
       );
       const data = await res.json();
@@ -176,6 +184,8 @@ function LoginContent() {
       await handleAuthResponse(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setTurnstileToken('');
+      setTurnstileResetKey((key) => key + 1);
     } finally {
       setLoading(false);
     }
@@ -400,6 +410,12 @@ function LoginContent() {
                   </button>
                 </div>
               </div>
+
+              <TurnstileWidget
+                onToken={setTurnstileToken}
+                onActive={setTurnstileActive}
+                resetKey={turnstileResetKey}
+              />
 
               <button
                 type="submit"

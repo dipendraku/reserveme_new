@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { BrandLogo } from '@/components/brand-logo';
-import type { MobileAppRelease } from '@/lib/types';
+import type { MobileAppRelease, SocialLinks } from '@/lib/types';
 
 /** Android robot glyph (lucide has no brand icons). */
 function AndroidIcon({ className }: { className?: string }) {
@@ -12,6 +12,58 @@ function AndroidIcon({ className }: { className?: string }) {
       <path d="M17.6 9.48l1.84-3.18a.4.4 0 0 0-.15-.55.4.4 0 0 0-.55.15l-1.86 3.22A11.4 11.4 0 0 0 12 8.06c-1.77 0-3.44.4-4.88 1.06L5.26 5.9a.4.4 0 0 0-.55-.15.4.4 0 0 0-.15.55L6.4 9.48A10.2 10.2 0 0 0 1.5 17.2h21a10.2 10.2 0 0 0-4.9-7.72M7 14.6a.94.94 0 1 1 0-1.88.94.94 0 0 1 0 1.88m10 0a.94.94 0 1 1 0-1.88.94.94 0 0 1 0 1.88" />
     </svg>
   );
+}
+
+const SOCIAL_META: Array<{ key: keyof SocialLinks; label: string }> = [
+  { key: 'youtube', label: 'YouTube' },
+  { key: 'facebook', label: 'Facebook' },
+  { key: 'x', label: 'X (Twitter)' },
+  { key: 'tiktok', label: 'TikTok' },
+  { key: 'instagram', label: 'Instagram' },
+];
+
+function SocialIcon({ network, className }: { network: keyof SocialLinks; className?: string }) {
+  switch (network) {
+    case 'youtube':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.2 3.6-6.2 3.6Z" />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M24 12.1C24 5.4 18.6 0 12 0S0 5.4 0 12.1C0 18.1 4.4 23.1 10.1 24v-8.4H7.1v-3.5h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v3h-1.5c-1.5 0-2 .9-2 1.9v2.3h3.4l-.5 3.5h-2.9V24C19.6 23.1 24 18.1 24 12.1Z" />
+        </svg>
+      );
+    case 'x':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M18.9 2h3.7l-8.1 9.3L24 22h-7.4l-5.8-7.6L4.1 22H.4l8.7-9.9L0 2h7.6l5.2 6.9L18.9 2Zm-1.3 17.9h2L6.5 4H4.4l13.2 15.9Z" />
+        </svg>
+      );
+    case 'tiktok':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M16.6 0h-3.4v14.4a2.9 2.9 0 1 1-2.9-2.9c.3 0 .6 0 .9.1V8.1a6.6 6.6 0 0 0-.9-.1 6.4 6.4 0 1 0 6.4 6.4V7.7a8.1 8.1 0 0 0 4.8 1.6V5.9a4.9 4.9 0 0 1-4.9-4.9V0Z" />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+          className={className}
+        >
+          <rect x="2.5" y="2.5" width="19" height="19" rx="5" />
+          <circle cx="12" cy="12" r="4.2" />
+          <circle cx="17.5" cy="6.5" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+  }
 }
 
 const FOOTER_GROUPS = [
@@ -45,15 +97,34 @@ function fetchRelease(): Promise<MobileAppRelease | null> {
   return releasePromise;
 }
 
-export function SiteFooter({ androidApp }: { androidApp?: MobileAppRelease }) {
+let siteConfigPromise: Promise<{ socialLinks?: SocialLinks } | null> | null = null;
+
+function fetchSiteConfig(): Promise<{ socialLinks?: SocialLinks } | null> {
+  siteConfigPromise ??= fetch('/api/site-config', { cache: 'no-store' })
+    .then((res) => (res.ok ? (res.json() as Promise<{ socialLinks?: SocialLinks }>) : null))
+    .catch(() => null);
+  return siteConfigPromise;
+}
+
+export function SiteFooter({
+  androidApp,
+  socialLinks,
+}: {
+  androidApp?: MobileAppRelease;
+  socialLinks?: SocialLinks;
+}) {
   // The server value covers dynamic pages instantly; this keeps statically
   // rendered pages correct after an admin publishes a new build.
   const [release, setRelease] = useState<MobileAppRelease | null>(androidApp ?? null);
+  const [social, setSocial] = useState<SocialLinks | null>(socialLinks ?? null);
 
   useEffect(() => {
     let active = true;
     void fetchRelease().then((data) => {
       if (active && data) setRelease(data);
+    });
+    void fetchSiteConfig().then((data) => {
+      if (active && data?.socialLinks) setSocial(data.socialLinks);
     });
     return () => {
       active = false;
@@ -61,6 +132,10 @@ export function SiteFooter({ androidApp }: { androidApp?: MobileAppRelease }) {
   }, []);
 
   const app = release ?? androidApp;
+  const links = social ?? socialLinks;
+  const activeSocial = links
+    ? SOCIAL_META.filter((item) => Boolean(links[item.key]))
+    : [];
 
   return (
     <footer className="border-t border-slate-200 bg-white">
@@ -97,6 +172,29 @@ export function SiteFooter({ androidApp }: { androidApp?: MobileAppRelease }) {
               </span>
             </a>
           ) : null}
+
+          {activeSocial.length > 0 && (
+            <div className="mt-5">
+              <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
+                Follow ReserveMe
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {activeSocial.map((item) => (
+                  <a
+                    key={item.key}
+                    href={links?.[item.key]}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`ReserveMe on ${item.label}`}
+                    title={item.label}
+                    className="inline-flex size-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition-colors hover:border-[#0E63B0] hover:bg-[#0E63B0] hover:text-white"
+                  >
+                    <SocialIcon network={item.key} className="size-4" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {FOOTER_GROUPS.map((group) => (
@@ -123,6 +221,17 @@ export function SiteFooter({ androidApp }: { androidApp?: MobileAppRelease }) {
       <div className="border-t border-slate-100">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-slate-500 lg:px-6">
           <p>© 2026 ReserveMe (reserveme.org). All rights reserved.</p>
+          <p>
+            Developed and Managed by{' '}
+            <a
+              href="https://licomanagement.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-[#0E63B0] transition-colors hover:text-[#0A4A8A]"
+            >
+              Lico Management Team
+            </a>
+          </p>
           <p>Real-time local service scheduling &amp; interactive map directory</p>
         </div>
       </div>

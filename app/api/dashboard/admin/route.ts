@@ -5,6 +5,10 @@ import { isEmailConfigured, sendBulkEmails, sendTransactionalEmail } from '@/lib
 import { isMobileKeyManagedByEnv } from '@/lib/mobile-auth.server';
 import { getSmtpPublicConfig, verifySmtpConnection } from '@/lib/mailer.server';
 import { getMobileAppRelease } from '@/lib/mobile-app.server';
+import { getLiveSupportPublicConfig } from '@/lib/live-support.server';
+import { getTurnstilePublicConfig } from '@/lib/turnstile.server';
+import { slugifyBlogTitle } from '@/lib/blog';
+import { normalizeSocialUrl } from '@/lib/seo.server';
 import { sendCommissionReminders } from '@/lib/notifications.server';
 import { broadcastWhatsappMarketing } from '@/lib/notifications.server';
 import { getSmsPublicConfig, sendSms } from '@/lib/sms.server';
@@ -103,6 +107,10 @@ function getPublicSettings() {
       accessToken: '',
       verifyToken: '',
     },
+    turnstile: {
+      ...store.settings.turnstile,
+      secretKey: '',
+    },
   };
 }
 
@@ -150,6 +158,26 @@ function buildServicesSummary(): AdminServiceSummary[] {
       currency: pro.currency || currency,
     }))
   );
+}
+
+function normalizeBlogPublishedAt(raw: string | undefined): string {
+  const value = (raw ?? '').trim();
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value}T09:00:00.000Z`;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+}
+
+function uniqueBlogSlug(
+  existing: Array<{ id: string; slug: string }>,
+  base: string,
+  excludeId?: string
+): string {
+  const taken = new Set(existing.filter((p) => p.id !== excludeId).map((p) => p.slug));
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
 }
 
 export async function GET(request: Request) {
@@ -211,6 +239,9 @@ export async function GET(request: Request) {
         })),
       bookings,
       reviews,
+      blogs: [...(store.blogs ?? [])].sort((a, b) =>
+        (b.publishedAt || '').localeCompare(a.publishedAt || '')
+      ),
       emailLogs: store.emailLogs,
       whatsappLogs: store.whatsappLogs,
       localAddresses: store.settings.localAddresses,
@@ -225,6 +256,8 @@ export async function GET(request: Request) {
         managedByEnv: isMobileKeyManagedByEnv(),
       },
       whatsappStatus: getWhatsappPublicConfig(baseOrigin(request)),
+      liveSupportStatus: getLiveSupportPublicConfig(),
+      turnstileStatus: getTurnstilePublicConfig(),
       mobileApp: getMobileAppRelease(),
       services: buildServicesSummary(),
       subscriptionPlans: store.subscriptionPlans,
@@ -279,6 +312,13 @@ export async function POST(request: Request) {
       | 'update_smtp_settings'
       | 'update_sms_settings'
       | 'update_whatsapp_settings'
+      | 'update_live_support_settings'
+      | 'update_turnstile_settings'
+      | 'create_blog'
+      | 'update_blog'
+      | 'delete_blog'
+      | 'update_seo_settings'
+      | 'update_social_links'
       | 'test_whatsapp'
       | 'send_marketing_whatsapp'
       | 'test_sms'
@@ -404,6 +444,52 @@ export async function POST(request: Request) {
     waMarketingTemplateLang?: string;
     waWebhookUrl?: string;
     waTestTo?: string;
+    liveSupportEnabled?: boolean;
+    liveSupportPropertyId?: string;
+    liveSupportWidgetId?: string;
+    liveSupportPrefillVisitor?: boolean;
+    liveSupportDashboardUrl?: string;
+    turnstileEnabled?: boolean;
+    turnstileSiteKey?: string;
+    turnstileSecretKey?: string;
+    turnstileClearSecretKey?: boolean;
+    blogId?: string;
+    blogTitle?: string;
+    blogSlug?: string;
+    blogCategory?: string;
+    blogAuthorName?: string;
+    blogSummary?: string;
+    blogContent?: string;
+    blogImageFileName?: string;
+    blogPublishedAt?: string;
+    blogStatus?: 'published' | 'draft';
+    blogMetaTitle?: string;
+    blogMetaDescription?: string;
+    blogMetaKeywords?: string;
+    seoSiteTitle?: string;
+    seoDescription?: string;
+    seoKeywords?: string;
+    seoSiteUrl?: string;
+    seoOgImageUrl?: string;
+    seoTwitterHandle?: string;
+    seoGoogleVerification?: string;
+    seoBingVerification?: string;
+    seoIndexingEnabled?: boolean;
+    seoAllowAiCrawlers?: boolean;
+    seoDisallowPaths?: string;
+    seoRobotsExtraLines?: string;
+    seoSitemapIncludeStaticPages?: boolean;
+    seoSitemapIncludeProviders?: boolean;
+    seoSitemapIncludeBlog?: boolean;
+    seoSitemapChangeFrequency?: string;
+    seoSitemapPriority?: number;
+    socialLinks?: {
+      youtube?: string;
+      facebook?: string;
+      x?: string;
+      tiktok?: string;
+      instagram?: string;
+    };
     smsTestTo?: string;
     marketingSubject?: string;
     marketingMessage?: string;
@@ -1112,6 +1198,322 @@ export async function POST(request: Request) {
     );
 
     return NextResponse.json({ settings: getPublicSettings(), smsStatus, message });
+  }
+
+  if (body.action === 'update_live_support_settings') {
+    const previous = store.settings.liveSupport;
+    const text = (value: string | undefined, fallback: string) =>
+      value === undefined ? fallback : value.trim();
+    const flag = (value: boolean | undefined, fallback: boolean) =>
+      value === undefined ? fallback : Boolean(value);
+
+    const propertyId = text(body.liveSupportPropertyId, previous.propertyId);
+    const widgetId = text(body.liveSupportWidgetId, previous.widgetId) || 'default';
+    const dashboardUrl =
+      text(body.liveSupportDashboardUrl, previous.dashboardUrl) || 'https://dashboard.tawk.to/';
+
+    if (!/^https?:\/\//i.test(dashboardUrl)) {
+      return NextResponse.json(
+        { error: 'The agent dashboard URL must start with http:// or https://.' },
+        { status: 400 }
+      );
+    }
+
+    store.settings.liveSupport = {
+      enabled: flag(body.liveSupportEnabled, previous.enabled),
+      propertyId,
+      widgetId,
+      prefillVisitor: flag(body.liveSupportPrefillVisitor, previous.prefillVisitor),
+      dashboardUrl,
+    };
+
+    bumpStoreVersion();
+    const liveSupportStatus = getLiveSupportPublicConfig();
+    audit(
+      actor,
+      request,
+      'update_live_support_settings',
+      'settings',
+      'live-support',
+      `Updated live support configuration (enabled=${store.settings.liveSupport.enabled}, configured=${liveSupportStatus.configured})`
+    );
+
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      liveSupportStatus,
+      message: store.settings.liveSupport.enabled
+        ? liveSupportStatus.configured
+          ? 'Live support saved. The tawk.to chat widget is live on every page.'
+          : 'Live support enabled, but it needs both the tawk.to Property ID and Widget ID.'
+        : 'Live support chat widget disabled.',
+    });
+  }
+
+  if (body.action === 'update_turnstile_settings') {
+    const previous = store.settings.turnstile;
+    const text = (value: string | undefined, fallback: string) =>
+      value === undefined ? fallback : value.trim();
+    const flag = (value: boolean | undefined, fallback: boolean) =>
+      value === undefined ? fallback : Boolean(value);
+
+    const siteKey = text(body.turnstileSiteKey, previous.siteKey);
+    const secretKey = body.turnstileClearSecretKey
+      ? ''
+      : (body.turnstileSecretKey ?? '').trim() || previous.secretKey;
+
+    store.settings.turnstile = {
+      enabled: flag(body.turnstileEnabled, previous.enabled),
+      siteKey,
+      secretKey,
+    };
+
+    bumpStoreVersion();
+    const turnstileStatus = getTurnstilePublicConfig();
+    audit(
+      actor,
+      request,
+      'update_turnstile_settings',
+      'settings',
+      'turnstile',
+      `Updated Cloudflare Turnstile settings (enabled=${store.settings.turnstile.enabled}, configured=${turnstileStatus.configured})`
+    );
+
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      turnstileStatus,
+      message: !store.settings.turnstile.enabled
+        ? 'Cloudflare Turnstile disabled. Forms will submit without the human check.'
+        : turnstileStatus.configured
+          ? 'Cloudflare Turnstile saved. Contact, login and customer signup forms now require the human check.'
+          : 'Cloudflare Turnstile enabled, but it needs both the Site Key and Secret Key to protect forms.',
+    });
+  }
+
+  if (body.action === 'create_blog') {
+    const title = (body.blogTitle ?? '').trim();
+    const content = (body.blogContent ?? '').trim();
+    if (!title) {
+      return NextResponse.json({ error: 'Blog title is required.' }, { status: 400 });
+    }
+    if (!content) {
+      return NextResponse.json({ error: 'Blog content is required.' }, { status: 400 });
+    }
+    const slugBase = slugifyBlogTitle(body.blogSlug || title) || `post-${Date.now().toString(36)}`;
+    const slug = uniqueBlogSlug(store.blogs, slugBase);
+    const nowIso = new Date().toISOString();
+    const summary =
+      (body.blogSummary ?? '').trim() || content.replace(/\s+/g, ' ').trim().slice(0, 180);
+    const post = {
+      id: `blog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      slug,
+      category: (body.blogCategory ?? '').trim() || 'Operations',
+      summary,
+      content,
+      imageFileName: (body.blogImageFileName ?? '').trim(),
+      authorName: (body.blogAuthorName ?? '').trim() || actor.name,
+      publishedAt: normalizeBlogPublishedAt(body.blogPublishedAt) || nowIso,
+      status: body.blogStatus === 'draft' ? ('draft' as const) : ('published' as const),
+      metaTitle: (body.blogMetaTitle ?? '').trim(),
+      metaDescription: (body.blogMetaDescription ?? '').trim(),
+      metaKeywords: (body.blogMetaKeywords ?? '').trim(),
+      updatedAt: nowIso,
+    };
+    store.blogs.unshift(post);
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'create_blog',
+      'blog',
+      post.id,
+      `Created blog post "${post.title}" (${post.status})`
+    );
+    return NextResponse.json({
+      blog: post,
+      blogs: store.blogs,
+      message:
+        post.status === 'draft'
+          ? `Blog post "${post.title}" saved as draft.`
+          : `Blog post "${post.title}" published at /blog/${post.slug}.`,
+    });
+  }
+
+  if (body.action === 'update_blog' && body.blogId) {
+    const post = store.blogs.find((entry) => entry.id === body.blogId);
+    if (!post) return NextResponse.json({ error: 'Blog post not found.' }, { status: 404 });
+
+    if (body.blogTitle !== undefined) {
+      const title = body.blogTitle.trim();
+      if (!title) return NextResponse.json({ error: 'Blog title cannot be empty.' }, { status: 400 });
+      post.title = title;
+    }
+    if (body.blogContent !== undefined) {
+      const content = body.blogContent.trim();
+      if (!content) return NextResponse.json({ error: 'Blog content cannot be empty.' }, { status: 400 });
+      post.content = content;
+    }
+    if (body.blogSlug !== undefined) {
+      const base = slugifyBlogTitle(body.blogSlug);
+      if (base) post.slug = uniqueBlogSlug(store.blogs, base, post.id);
+    }
+    if (body.blogCategory !== undefined) post.category = body.blogCategory.trim() || 'Operations';
+    if (body.blogAuthorName !== undefined) post.authorName = body.blogAuthorName.trim() || actor.name;
+    if (body.blogSummary !== undefined) post.summary = body.blogSummary.trim();
+    if (body.blogImageFileName !== undefined) post.imageFileName = body.blogImageFileName.trim();
+    if (body.blogPublishedAt !== undefined) {
+      const publishedAt = normalizeBlogPublishedAt(body.blogPublishedAt);
+      if (publishedAt) post.publishedAt = publishedAt;
+    }
+    if (body.blogStatus === 'draft' || body.blogStatus === 'published') {
+      post.status = body.blogStatus;
+    }
+    if (body.blogMetaTitle !== undefined) post.metaTitle = body.blogMetaTitle.trim();
+    if (body.blogMetaDescription !== undefined) {
+      post.metaDescription = body.blogMetaDescription.trim();
+    }
+    if (body.blogMetaKeywords !== undefined) post.metaKeywords = body.blogMetaKeywords.trim();
+    post.updatedAt = new Date().toISOString();
+
+    bumpStoreVersion();
+    audit(actor, request, 'update_blog', 'blog', post.id, `Updated blog post "${post.title}"`);
+    return NextResponse.json({
+      blog: post,
+      blogs: store.blogs,
+      message: `Blog post "${post.title}" updated.`,
+    });
+  }
+
+  if (body.action === 'delete_blog' && body.blogId) {
+    const index = store.blogs.findIndex((entry) => entry.id === body.blogId);
+    if (index < 0) return NextResponse.json({ error: 'Blog post not found.' }, { status: 404 });
+    const [removed] = store.blogs.splice(index, 1);
+    bumpStoreVersion();
+    audit(actor, request, 'delete_blog', 'blog', removed.id, `Deleted blog post "${removed.title}"`);
+    return NextResponse.json({
+      blogs: store.blogs,
+      message: `Deleted blog post "${removed.title}".`,
+    });
+  }
+
+  if (body.action === 'update_seo_settings') {
+    const previous = store.settings.seo;
+    const text = (value: string | undefined, fallback: string) =>
+      value === undefined ? fallback : value.trim();
+    const flag = (value: boolean | undefined, fallback: boolean) =>
+      value === undefined ? fallback : Boolean(value);
+
+    const siteUrl = text(body.seoSiteUrl, previous.siteUrl);
+    if (siteUrl && !/^https?:\/\//i.test(siteUrl)) {
+      return NextResponse.json(
+        { error: 'Canonical site URL must start with http:// or https://.' },
+        { status: 400 }
+      );
+    }
+
+    const frequencies = ['always', 'hourly', 'daily', 'weekly', 'monthly', 'yearly', 'never'];
+    const changeFrequency =
+      body.seoSitemapChangeFrequency && frequencies.includes(body.seoSitemapChangeFrequency)
+        ? (body.seoSitemapChangeFrequency as typeof previous.sitemapChangeFrequency)
+        : previous.sitemapChangeFrequency;
+
+    store.settings.seo = {
+      siteTitle: text(body.seoSiteTitle, previous.siteTitle),
+      siteDescription: text(body.seoDescription, previous.siteDescription),
+      keywords:
+        body.seoKeywords !== undefined
+          ? body.seoKeywords
+              .split(',')
+              .map((keyword) => keyword.trim())
+              .filter(Boolean)
+          : previous.keywords,
+      siteUrl: siteUrl.replace(/\/+$/, ''),
+      ogImageUrl: text(body.seoOgImageUrl, previous.ogImageUrl),
+      twitterHandle: text(body.seoTwitterHandle, previous.twitterHandle).replace(/^@/, ''),
+      googleSiteVerification: text(
+        body.seoGoogleVerification,
+        previous.googleSiteVerification
+      ),
+      bingSiteVerification: text(body.seoBingVerification, previous.bingSiteVerification),
+      indexingEnabled: flag(body.seoIndexingEnabled, previous.indexingEnabled),
+      allowAiCrawlers: flag(body.seoAllowAiCrawlers, previous.allowAiCrawlers),
+      disallowPaths:
+        body.seoDisallowPaths !== undefined
+          ? body.seoDisallowPaths
+              .split(/\r?\n/)
+              .map((path) => path.trim())
+              .filter(Boolean)
+          : previous.disallowPaths,
+      robotsExtraLines: text(body.seoRobotsExtraLines, previous.robotsExtraLines),
+      sitemapIncludeStaticPages: flag(
+        body.seoSitemapIncludeStaticPages,
+        previous.sitemapIncludeStaticPages
+      ),
+      sitemapIncludeProviders: flag(
+        body.seoSitemapIncludeProviders,
+        previous.sitemapIncludeProviders
+      ),
+      sitemapIncludeBlog: flag(body.seoSitemapIncludeBlog, previous.sitemapIncludeBlog),
+      sitemapChangeFrequency: changeFrequency,
+      sitemapPriority:
+        typeof body.seoSitemapPriority === 'number' && Number.isFinite(body.seoSitemapPriority)
+          ? Math.min(1, Math.max(0, body.seoSitemapPriority))
+          : previous.sitemapPriority,
+    };
+
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'update_seo_settings',
+      'settings',
+      'seo',
+      `Updated SEO settings (indexing=${store.settings.seo.indexingEnabled}, site=${store.settings.seo.siteUrl})`
+    );
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      message: store.settings.seo.indexingEnabled
+        ? 'SEO settings saved. Sitemap and robots.txt now use the new configuration.'
+        : 'SEO settings saved. Search engines are now blocked (noindex).',
+    });
+  }
+
+  if (body.action === 'update_social_links') {
+    const previous = store.settings.social;
+    const input = body.socialLinks ?? {};
+    const labels: Record<keyof typeof previous, string> = {
+      youtube: 'YouTube',
+      facebook: 'Facebook',
+      x: 'X (Twitter)',
+      tiktok: 'TikTok',
+      instagram: 'Instagram',
+    };
+    const next = { ...previous };
+    for (const key of Object.keys(labels) as Array<keyof typeof previous>) {
+      if (input[key] === undefined) continue;
+      const normalized = normalizeSocialUrl(input[key]);
+      if (normalized === null) {
+        return NextResponse.json(
+          { error: `The ${labels[key]} link is not a valid URL.` },
+          { status: 400 }
+        );
+      }
+      next[key] = normalized;
+    }
+    store.settings.social = next;
+    bumpStoreVersion();
+    audit(
+      actor,
+      request,
+      'update_social_links',
+      'settings',
+      'social',
+      'Updated footer social media links'
+    );
+    return NextResponse.json({
+      settings: getPublicSettings(),
+      message: 'Social media links saved. The footer now shows the configured buttons.',
+    });
   }
 
   if (body.action === 'update_whatsapp_settings') {

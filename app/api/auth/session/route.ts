@@ -24,6 +24,7 @@ import {
   verifyLoginChallenge,
 } from '@/lib/two-factor.server';
 import { getVerificationSummary } from '@/lib/verification.server';
+import { requestClientIp, verifyTurnstileToken } from '@/lib/turnstile.server';
 import type { UserAccount, UserRole } from '@/lib/types';
 
 const passwordResetCodes = new Map<
@@ -298,6 +299,7 @@ export async function POST(request: Request) {
     challengeId?: string;
     credential?: string;
     accessToken?: string;
+    turnstileToken?: string;
   };
 
   const store = getStore();
@@ -463,6 +465,17 @@ export async function POST(request: Request) {
     if (!email || !password) {
       return NextResponse.json(
         { error: 'Please enter both email and password.' },
+        { status: 400 }
+      );
+    }
+
+    const turnstile = await verifyTurnstileToken(
+      body.turnstileToken,
+      requestClientIp(request)
+    );
+    if (!turnstile.ok) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification failed. Please try again.' },
         { status: 400 }
       );
     }
@@ -740,6 +753,17 @@ export async function POST(request: Request) {
     if (password.length < 6) {
       return NextResponse.json(
         { error: 'Password must be at least 6 characters.' },
+        { status: 400 }
+      );
+    }
+
+    const turnstile = await verifyTurnstileToken(
+      body.turnstileToken,
+      requestClientIp(request)
+    );
+    if (!turnstile.ok) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification failed. Please try again.' },
         { status: 400 }
       );
     }

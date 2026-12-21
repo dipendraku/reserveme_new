@@ -2,75 +2,88 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { AppProviders } from '@/components/app-providers';
 import { AppShell } from '@/components/app-shell';
+import { LiveSupportChat } from '@/components/live-support-chat';
 import { getMobileAppRelease } from '@/lib/mobile-app.server';
+import { getSeoSettings, getSocialLinks } from '@/lib/seo.server';
 
-const SITE_URL = 'https://reserveme.org';
+/** Admin-managed SEO configuration drives the root metadata for every page. */
+export async function generateMetadata(): Promise<Metadata> {
+  const seo = getSeoSettings();
+  const siteUrl = seo.siteUrl;
+  const ogImage = seo.ogImageUrl;
 
-export const metadata: Metadata = {
-  metadataBase: new URL(SITE_URL),
-  title: {
-    default: 'ReserveMe — Local Services & Verified Professional Booking Platform',
-    template: '%s | ReserveMe',
-  },
-  description:
-    'Discover verified local professionals on an interactive map, check live wait times and service pricing, and reserve appointments instantly on ReserveMe.',
-  keywords: [
-    'ReserveMe',
-    'local service booking',
-    'find local professionals',
-    'appointment scheduling',
-    'live queue wait time',
-    'salon and wellness booking',
-    'verified specialists map',
-  ],
-  alternates: {
-    canonical: '/',
-  },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
-      index: true,
-      follow: true,
-      'max-image-preview': 'large',
-      'max-snippet': -1,
+  const verification: NonNullable<Metadata['verification']> = {
+    ...(seo.googleSiteVerification ? { google: seo.googleSiteVerification } : {}),
+    ...(seo.bingSiteVerification
+      ? { other: { 'msvalidate.01': seo.bingSiteVerification } }
+      : {}),
+  };
+
+  return {
+    metadataBase: new URL(siteUrl),
+    title: {
+      default: seo.siteTitle,
+      template: '%s | ReserveMe',
     },
-  },
-  icons: {
-    icon: [{ url: '/assets/aistudio/logo_f7b24cd0.png', type: 'image/png' }],
-    shortcut: '/assets/aistudio/logo_f7b24cd0.png',
-    apple: '/assets/aistudio/logo_f7b24cd0.png',
-  },
-  openGraph: {
-    title: 'ReserveMe — Local Services & Verified Professional Booking Platform',
-    description:
-      'Discover verified local professionals on an interactive map, inspect live wait times and transparent service charges, and book appointments in seconds.',
-    url: SITE_URL,
-    siteName: 'ReserveMe',
-    type: 'website',
-    locale: 'en_US',
-    images: [
-      {
-        url: '/assets/aistudio/logo_f7b24cd0.png',
-        width: 512,
-        height: 512,
-        alt: 'ReserveMe Logo',
-      },
-    ],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'ReserveMe — Local Services & Verified Professional Booking Platform',
-    description:
-      'Discover verified local professionals on an interactive map, check real-time queue wait times, and book appointments instantly.',
-    images: ['/assets/aistudio/logo_f7b24cd0.png'],
-  },
-};
+    description: seo.siteDescription,
+    keywords: seo.keywords,
+    applicationName: 'ReserveMe',
+    alternates: {
+      canonical: '/',
+    },
+    robots: seo.indexingEnabled
+      ? {
+          index: true,
+          follow: true,
+          googleBot: {
+            index: true,
+            follow: true,
+            'max-image-preview': 'large',
+            'max-snippet': -1,
+            'max-video-preview': -1,
+          },
+        }
+      : { index: false, follow: false },
+    verification,
+    icons: {
+      icon: [{ url: '/assets/aistudio/logo_f7b24cd0.png', type: 'image/png' }],
+      shortcut: '/assets/aistudio/logo_f7b24cd0.png',
+      apple: '/assets/aistudio/logo_f7b24cd0.png',
+    },
+    openGraph: {
+      title: seo.siteTitle,
+      description: seo.siteDescription,
+      url: siteUrl,
+      siteName: 'ReserveMe',
+      type: 'website',
+      locale: 'en_US',
+      images: [
+        {
+          url: ogImage,
+          width: 512,
+          height: 512,
+          alt: 'ReserveMe Logo',
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: seo.siteTitle,
+      description: seo.siteDescription,
+      images: [ogImage],
+      ...(seo.twitterHandle ? { site: `@${seo.twitterHandle}`, creator: `@${seo.twitterHandle}` } : {}),
+    },
+  };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   // Read on the server so the footer can advertise the published Android build
   // without an extra client request on every page.
   const androidApp = getMobileAppRelease();
+  const socialLinks = getSocialLinks();
+  const seo = getSeoSettings();
+  const SITE_URL = seo.siteUrl;
+  const sameAs = Object.values(socialLinks).filter(Boolean);
   const jsonLdGraph = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -82,6 +95,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         logo: `${SITE_URL}/assets/aistudio/logo_f7b24cd0.png`,
         description:
           'Local service booking and live queue reservation marketplace connecting customers with verified specialists.',
+        ...(sameAs.length > 0 ? { sameAs } : {}),
       },
       {
         '@type': 'WebSite',
@@ -121,7 +135,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph) }}
         />
         <AppProviders>
-          <AppShell androidApp={androidApp}>{children}</AppShell>
+          <AppShell androidApp={androidApp} socialLinks={socialLinks}>
+            {children}
+          </AppShell>
+          <LiveSupportChat />
         </AppProviders>
       </body>
     </html>

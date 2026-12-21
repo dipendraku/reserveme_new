@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sendTransactionalEmail } from '@/lib/email.server';
+import { requestClientIp, verifyTurnstileToken } from '@/lib/turnstile.server';
 
 export async function POST(request: Request) {
   try {
@@ -9,6 +10,7 @@ export async function POST(request: Request) {
       phone?: string;
       subject?: string;
       message?: string;
+      turnstileToken?: string;
     };
 
     const name = (body.name ?? '').trim();
@@ -19,6 +21,17 @@ export async function POST(request: Request) {
     if (!name || !email || !message) {
       return NextResponse.json(
         { error: 'Name, email, and message are required.' },
+        { status: 400 }
+      );
+    }
+
+    const turnstile = await verifyTurnstileToken(
+      body.turnstileToken,
+      requestClientIp(request)
+    );
+    if (!turnstile.ok) {
+      return NextResponse.json(
+        { error: turnstile.error || 'Human verification failed. Please try again.' },
         { status: 400 }
       );
     }
